@@ -1,0 +1,27 @@
+/* Servi par la passerelle à la place de /static/custom.css d'Open WebUI (vide par défaut) : les liens du bandeau d'accueil
+   en boutons. Ciblage par adresse, les classes internes d'Open WebUI changent d'une version à l'autre. */
+a[href$="#essayer"],
+a[href$="#try"],
+a[href$="/article/"],
+a[href$="/status/"],
+a[href^="https://ko-fi.com/hidigoudi"],
+a[href^="https://matthieu.meurillon.net"] {
+  display: inline-block;
+  margin: 6px 6px 0 0;
+  padding: 2px 12px;
+  border-radius: 999px;
+  background: #2563eb;
+  color: #fff !important;
+  font-weight: 600;
+  line-height: 1.7;
+  text-decoration: none !important;
+  white-space: nowrap;
+}
+a[href$="#essayer"], a[href$="#try"] { background: #7c3aed; }   /* mode d'emploi : le violet de l'article */
+a[href$="#essayer"]:hover, a[href$="#try"]:hover { filter: brightness(1.15); }
+a[href^="https://ko-fi.com/hidigoudi"] { background: #db2777; }
+a[href^="https://matthieu.meurillon.net"] { background: #475569; }
+a[href$="/article/"]:hover,
+a[href$="/status/"]:hover,
+a[href^="https://ko-fi.com/hidigoudi"]:hover,
+a[href^="https://matthieu.meurillon.net"]:hover { filter: brightness(1.15); }

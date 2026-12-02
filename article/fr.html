@@ -1,0 +1,665 @@
+<header class="hero">
+  <p class="surtitre">Micro-lab d'inférence · décembre 2026</p>
+  <h1>J'ai reconstruit l'usine cachée derrière un chatbot. Sans GPU, pour 12 centimes de l'heure.</h1>
+  <p class="chapo">Derrière ChatGPT, Claude ou Gemini, il y a un modèle, et autour de lui toute une usine : des clés et des quotas, un routeur qui décide quel modèle répond, des garde-fous, une supervision, des mises à jour qui ne coupent rien, des dépendances qu'il faut surveiller. J'ai remonté ces rouages avec quatre petites machines, deux petits modèles ouverts et environ 12 centimes de l'heure. Chaque choix est argumenté, chaque chiffre est mesuré ou sourcé, chaque limite est dite. Et tout tourne en ce moment même.</p>
+  <div class="actions">
+    <a class="bouton principal" href="/">💬 Essayer le chat</a>
+    <a class="bouton" href="/status/">📊 Voir l'état du service en direct</a>
+  </div>
+  <ul class="chiffres">
+    <li><strong>≈ 15</strong><span>jetons/s sur CPU (Qwen3-4B)</span></li>
+    <li><strong>10</strong><span>personnes actives à la fois, 0 erreur (mesuré)</span></li>
+    <li><strong>0</strong><span>erreur pendant un redémarrage complet du chat</span></li>
+    <li><strong>2</strong><span>modèles, routés selon la question</span></li>
+    <li><strong>17</strong><span>contrôles réseau, tous conformes</span></li>
+    <li><strong>≈ 83 €</strong><span>pour 30 jours</span></li>
+  </ul>
+  <p class="avertissement">⚠️ Ce sont de <strong>petits modèles à poids ouverts, quantifiés, qui tournent sur CPU sans GPU</strong>. Ils sont lents, et parfois complètement à côté de la plaque. Personne ne devrait y voir un concurrent de ChatGPT : c'est un banc d'essai pour comprendre comment on sert un modèle en production.</p>
+</header>
+
+<div class="essayer" id="essayer">
+  <p class="etiquette">Avant d'essayer le chat</p>
+  <ul>
+    <li><strong>Ça marche bien</strong> : discuter, expliquer simplement, reformuler, traduire, écrire un petit bout de code, en français comme en anglais.</li>
+    <li><strong>Peu fiable</strong> : faits précis, chiffres, dates. Ils inventent avec aplomb : vérifiez tout.</li>
+    <li><strong>Impossible ici</strong> : envoyer des fichiers, chercher sur le web, générer des images, parler à voix haute.</li>
+  </ul>
+  <p>Gardez « auto » : le routeur choisit, et chaque suggestion de l'écran d'accueil fait travailler un palier différent. Sinon, « qwen3-0.6b » est très rapide et très approximatif, « qwen3-4b » le meilleur compromis, et « qwen3-4b-reflexion » réfléchit jusqu'à 512 jetons avant de répondre : meilleur en logique et en calcul, jusqu'à ~35 s plus lent.</p>
+  <p>Premier mot en général en moins d'une seconde, puis ~15 à 17 jetons/s, moins s'il y a du monde. Une réponse fait au plus 1 024 jetons (≈ 600 mots), une conversation ~4 000 au total, questions, historique et réponse compris : au-delà, ouvrez-en une nouvelle. « Occupé, réessayez dans une minute » ? Il y a foule, c'est voulu.</p>
+  <p>Vos conversations ne sont pas enregistrées : elles disparaissent quand vous rechargez la page. Rien n'est modéré non plus, le modèle peut dire des bêtises, ou pire. N'écrivez rien de personnel ni de confidentiel.</p>
+</div>
+
+<aside class="essentiel" aria-label="L'essentiel en une minute">
+  <p class="etiquette">L'essentiel en une minute</p>
+  <ul>
+    <li>Un vrai chat public, sur quatre petites machines sans GPU, pour environ 12 centimes de l'heure. Les modèles sont petits et lents, et c'est voulu.</li>
+    <li>Le goulot, c'est la mémoire bien plus que le calcul : chaque jeton écrit relit tout le modèle. D'où des modèles quantifiés, environ 15 jetons par seconde, et une fenêtre de contexte bornée à 4 096 jetons par conversation (<a href="#inference">chap. 5</a>).</li>
+    <li>La capacité est la ressource rare. J'ai doublé le modèle principal le jour du lancement, puis mesuré : une dizaine de personnes qui discutent en même temps sont servies sans erreur. Au-delà, le chat répond vite « occupé » (429, 503) plutôt que de faire attendre longtemps (<a href="#abus">chap. 13</a>, <a href="#echelle">18</a>).</li>
+    <li>Une passerelle d'IA devant les modèles tient les clés, les quotas, le choix du modèle et de l'effort, et les replis (<a href="#api">chap. 8</a>, <a href="#routage">9</a>).</li>
+    <li>Kubernetes est là pour sept besoins qui se cumulent, et son coût est mesuré (<a href="#kubernetes">chap. 4</a>).</li>
+    <li>La sécurité est en couches, toutes testées. Deux relectures indépendantes ont quand même trouvé de vraies failles, corrigées depuis (<a href="#securite">chap. 12</a>).</li>
+    <li>0 erreur pendant un redémarrage complet du chat, et ce que cette preuve ne couvre pas (<a href="#fiabilite">chap. 15</a>).</li>
+    <li>Ce qu'une entreprise ajouterait, et pourquoi : une bordure anti-DDoS, le déploiement par Git, des objectifs de fiabilité, une base répliquée… (<a href="#echelle">chap. 18</a>, <a href="#limites">20</a>).</li>
+  </ul>
+</aside>
+
+<div class="lecture">
+  <p><strong>Comment lire cet article.</strong> <em>Pressé</em> : le cadre ci-dessus, puis le premier paragraphe de chaque chapitre, marqué d'un trait de couleur, qui en donne la conclusion. <em>Novice</em> : les encadrés « En clair » et le lexique ci-dessous expliquent chaque notion. <em>Expert</em> : les tableaux de décisions, les mesures et les extraits de code repliés donnent le détail exact.</p>
+  <details class="lexique"><summary>Petit lexique : les 14 mots à connaître</summary>
+    <dl>
+      <dt>Inférence</dt><dd>Faire tourner un modèle déjà entraîné pour produire une réponse (par opposition à l'entraînement).</dd>
+      <dt>Jeton (<em>token</em>)</dt><dd>Le morceau de mot qu'un modèle lit et écrit. En français, 0,62 mot par jeton en moyenne (mesuré sur cet article).</dd>
+      <dt>Fenêtre de contexte</dt><dd>Tout ce que le modèle peut « voir » d'un coup, en jetons (consignes, historique, question et réponse en cours) ; ici 4 096 jetons par conversation.</dd>
+      <dt>Quantification</dt><dd>Stocker chaque paramètre du modèle sur moins de bits (ici environ 4,9 ou 8,5 en moyenne, au lieu de 16) : le modèle est plus petit, donc plus rapide, et un peu moins précis.</dd>
+      <dt>TTFT</dt><dd>Le délai avant le premier mot de la réponse (<em>time to first token</em>).</dd>
+      <dt>Conteneur, pod</dt><dd>Un conteneur emballe une application avec tout ce dont elle a besoin. Un pod est l'unité que Kubernetes lance : un ou quelques conteneurs.</dd>
+      <dt>Nœud, pool</dt><dd>Un nœud est une machine du cluster ; un pool, un groupe de machines identiques.</dd>
+      <dt>Espace de noms (<em>namespace</em>)</dt><dd>Un compartiment du cluster, avec ses propres règles de sécurité et de réseau.</dd>
+      <dt>Load balancer</dt><dd>L'équipement qui reçoit le trafic sur l'adresse publique et le transmet au cluster.</dd>
+      <dt>Passerelle (<em>gateway</em>)</dt><dd>Le point d'entrée qui chiffre (HTTPS), aiguille chaque adresse vers la bonne application et applique des règles.</dd>
+      <dt>Quota, 429</dt><dd>Un quota limite la consommation. 429 est la réponse HTTP « trop de requêtes, réessayez plus tard ».</dd>
+      <dt>Sans état (<em>stateless</em>)</dt><dd>Une application qui ne garde rien sur place : on peut la remplacer ou la multiplier sans rien perdre.</dd>
+      <dt>Embeddings</dt><dd>Des listes de nombres (des vecteurs) qui représentent le sens d'un texte : deux textes proches donnent deux vecteurs proches.</dd>
+      <dt>RAG</dt><dd>Chercher dans des documents les passages utiles à une question, puis les donner au modèle avec elle.</dd>
+    </dl>
+  </details>
+</div>
+
+<nav class="sommaire" aria-label="Sommaire">
+  <details open>
+    <summary>Sommaire · environ 35 minutes de lecture</summary>
+    <ol>
+      <li><a href="#pourquoi">Pourquoi ce lab, et ce que vous allez apprendre</a></li>
+      <li><a href="#architecture">La vue d'ensemble, et pourquoi chaque brique</a></li>
+      <li><a href="#grands">Les principes des grands acteurs, et notre version miniature</a></li>
+      <li><a href="#kubernetes">Le socle : pourquoi Kubernetes, et comment</a></li>
+      <li><a href="#inference">Comprendre l'inférence en cinq minutes</a></li>
+      <li><a href="#moteur">Le moteur : llama.cpp dans un pod</a></li>
+      <li><a href="#entree">La porte d'entrée : passerelle, HTTPS et routes</a></li>
+      <li><a href="#api">La passerelle d'API : clés, quotas, refus rapide</a></li>
+      <li><a href="#routage">Le routage et « l'effort » de réflexion</a></li>
+      <li><a href="#chat">Le chat : sans compte, sans état, sans coupure</a></li>
+      <li><a href="#rag">Chercher dans ses documents : embeddings et RAG</a></li>
+      <li><a href="#securite">La sécurité, couche par couche</a></li>
+      <li><a href="#abus">Quotas et abus : ce qui protège le service</a></li>
+      <li><a href="#supervision">La supervision isolée et publique</a></li>
+      <li><a href="#fiabilite">Les mises à jour sans coupure, prouvées</a></li>
+      <li><a href="#cout">Le coût, au centime près</a></li>
+      <li><a href="#lecons">Douze pièges rencontrés en vrai</a></li>
+      <li><a href="#echelle">Passer à l'échelle, comme en entreprise</a></li>
+      <li><a href="#reproduire">Reproduire chez vous</a></li>
+      <li><a href="#limites">Les limites, honnêtement</a></li>
+    </ol>
+  </details>
+</nav>
+
+<section id="pourquoi">
+  <h2><span class="num">1</span>Pourquoi ce lab, et ce que vous allez apprendre</h2>
+  <p class="retenir">Servir un modèle au public, c'est d'abord gérer tout ce qu'il y a autour : clés, quotas, routage, sécurité, supervision, mises à jour. J'ai reproduit tout cela en petit, chiffres à l'appui.</p>
+  <p>Quand on pose une question à un assistant d'IA, on voit une boîte de texte et une réponse qui s'écrit mot à mot. On ne voit pas ce qui permet à des millions de personnes de faire la même chose <em>au même moment</em>, sans que la facture explose, sans que les données fuient, sans que tout tombe à chaque mise à jour.</p>
+  <p>Le point de départ est terre à terre. Infomaniak m'a offert 300 € de crédits, valables jusqu'au 31 décembre 2026, et aucun GPU n'était accessible avec. Les modèles tournent donc sur des processeurs ordinaires. Ils sont petits, lents, et c'est justement ce qui rend le lab instructif : sur une petite machine, chaque erreur de conception se voit tout de suite. Une attente de trente secondes. Une réponse coupée. Un compte qui disparaît.</p>
+  <p>À la fin, vous saurez ce qui se passe entre votre question et la réponse. Et vous pourrez le refaire : chaque brique est décrite, justifiée, mesurée et testée.</p>
+  <p>Je me suis tenu à quatre règles. Tout est du code : le cluster, les pods, les règles réseau, le tableau de bord, rien n'est cliqué à la main et tout se reconstruit. Une garantie sans preuve n'est qu'une intention, donc chaque contrôle de sécurité ou de fiabilité a un test qui le rejoue (plus d'une centaine au total). Je mesure au lieu de supposer, et plusieurs de mes certitudes n'y ont pas survécu ; je les raconte au <a href="#lecons">chapitre 17</a>. Enfin, aucun outil n'entre « parce que c'est la norme ». Chacun a son dossier, avec le problème qu'il règle, l'alternative écartée, ce qu'il coûte et ce qui change à l'échelle d'une entreprise (<a href="#architecture">chapitre 2</a> et <a href="#echelle">chapitre 18</a>).</p>
+</section>
+
+<section id="architecture">
+  <h2><span class="num">2</span>La vue d'ensemble, et pourquoi chaque brique</h2>
+  <p class="retenir">Tout entre par une seule porte, une passerelle d'API garde les modèles, le chat ne stocke rien sur lui-même et la supervision vit à part. Chaque brique a une raison écrite, et un prix.</p>
+  <p>Voici tout le système. Inutile de tout retenir maintenant, chaque boîte a son chapitre.</p>
+  <figure>{{schema:architecture}}<figcaption>Le chemin d'une question : du navigateur jusqu'au modèle, et tout ce qui l'entoure. Les zones colorées sont des <em>espaces de noms</em> Kubernetes, isolés les uns des autres.</figcaption></figure>
+  <p>Le rôle de chacun, en une phrase :</p>
+  <ul class="roles">
+    <li><strong>Le load balancer</strong> (fourni par Infomaniak) porte la seule adresse publique.</li>
+    <li><strong>La passerelle (Envoy Gateway)</strong> termine le HTTPS, envoie chaque adresse vers la bonne application, refuse ce qui n'a pas à être public et applique des plafonds.</li>
+    <li><strong>Le service « invité »</strong> crée un compte jetable à votre première visite, pour que vous arriviez directement dans le chat.</li>
+    <li><strong>Open WebUI</strong> est l'interface de chat, en deux exemplaires, sans état.</li>
+    <li><strong>LiteLLM</strong> est la passerelle d'API : il gère les clés, les quotas et le routage vers le bon modèle.</li>
+    <li><strong>llama.cpp</strong> fait tourner les modèles, ici Qwen3-4B (en deux copies, une par machine), Qwen3-0.6B et un modèle d'embeddings.</li>
+    <li><strong>PostgreSQL et Redis</strong> gardent la mémoire (comptes, conversations, vecteurs) et coordonnent les instances.</li>
+    <li><strong>Prometheus, les sondes et Grafana</strong> forment une supervision isolée, dont la vitrine est publique et en lecture seule.</li>
+  </ul>
+  <h3>Pourquoi ces briques, et pas d'autres</h3>
+  <p>Chaque brique remplace quelque chose de plus simple. Elle n'a sa place que si elle règle un problème réel, et elle coûte toujours quelque chose. En entreprise, on consigne ces arbitrages dans un registre de décisions d'architecture (<em>Architecture Decision Records</em>, ou ADR) : six mois plus tard, on sait encore pourquoi un choix a été fait, et à quelle condition le remettre en cause. Voici le mien.</p>
+  <div class="tableau"><table>
+    <thead><tr><th>Choix</th><th>Alternative écartée</th><th>L'argument qui a tranché</th><th>Ce qu'on accepte en échange</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Kubernetes géré</strong></td><td>Une machine virtuelle avec Docker Compose ; un Kubernetes installé soi-même</td><td>Sept besoins cumulés, chacun natif dans Kubernetes (<a href="#kubernetes">chap. 4</a>) ; le plan de contrôle est exploité par l'hébergeur</td><td>De la complexité ; 17 à 24 % de la mémoire des nœuds réservés au système</td></tr>
+      <tr><td><strong>OpenTofu</strong></td><td>Terraform ; des clics dans la console</td><td>Une infrastructure relue avant d'être appliquée ; licence libre ; état chiffré de façon native</td><td>Un fichier d'état précieux, à protéger</td></tr>
+      <tr><td><strong>Pas de bordure</strong> (CDN, WAF, anti-DDoS)</td><td>Cloudflare ou équivalent</td><td>Pas de vrai nom de domaine : l'adresse provisoire contient l'IP du cluster, toute bordure serait contournée (<a href="#entree">chap. 7</a>)</td><td>Aucune protection contre une attaque par saturation du réseau</td></tr>
+      <tr><td><strong>Envoy Gateway</strong> (Gateway API)</td><td>Ingress NGINX (API Ingress)</td><td>Ingress NGINX n'est plus maintenu depuis mars 2026 ; Gateway API, qui succède à l'API Ingress, sépare les rôles entre plateforme et applications</td><td>Une API plus jeune ; plafonds et refus passent par des extensions propres à Envoy, à réécrire avec un autre contrôleur</td></tr>
+      <tr><td><strong>LiteLLM</strong></td><td>Brancher le chat directement sur les modèles ; du code maison</td><td>Clés, quotas, routage, replis et comptabilité en un seul point (<a href="#api">chap. 8</a>)</td><td>Un composant critique, en un seul exemplaire ici ; deux compromissions en 2026, d'où l'épinglage et le confinement</td></tr>
+      <tr><td><strong>llama.cpp</strong></td><td>vLLM, SGLang</td><td>Conçu pour le CPU et les modèles quantifiés ; API standard, donc remplaçable (<a href="#moteur">chap. 6</a>)</td><td>Avec des GPU, on prendrait vLLM ou SGLang</td></tr>
+      <tr><td><strong>Qwen3 quantifié</strong> (≈ 4,9 et 8,5 bits)</td><td>De plus gros modèles ; 16 bits</td><td>La vitesse d'écriture est bornée par la mémoire : un modèle trois fois plus petit écrit environ trois fois plus vite (<a href="#inference">chap. 5</a>) ; poids ouverts, version vérifiable</td><td>Des modèles faibles, un peu de précision perdue</td></tr>
+      <tr><td><strong>Open WebUI</strong></td><td>Une interface maison</td><td>Un chat complet : multi-utilisateur, documents, filtres, API compatible OpenAI</td><td>Beaucoup de fonctions à fermer au public (<a href="#securite">chap. 12</a>)</td></tr>
+      <tr><td><strong>PostgreSQL + pgvector</strong></td><td>Une base vectorielle dédiée (Qdrant, Milvus…)</td><td>Une seule base à sécuriser et à surveiller (et, en production, à sauvegarder), largement suffisante à cette échelle</td><td>À très grand volume de vecteurs, une base dédiée se discute</td></tr>
+      <tr><td><strong>Redis</strong></td><td>Une seule instance du chat</td><td>Indispensable dès deux instances : il relaie les messages de l'une à l'autre (<a href="#chat">chap. 10</a>)</td><td>Un composant de plus (sans persistance ici)</td></tr>
+      <tr><td><strong>Prometheus + Grafana</strong></td><td>Un service de supervision externe</td><td>Standards ouverts ; supervision isolée du chat ; aucune donnée ne sort du cluster</td><td>Ni stockage long terme, ni astreinte (<a href="#echelle">chap. 18</a>)</td></tr>
+      <tr><td><strong>Des scripts, suivis de tests</strong></td><td>Un déploiement piloté par Git (Argo CD, Flux)</td><td>Un seul opérateur et un mois de vie : la preuve compte plus que l'outillage</td><td>En entreprise, le déploiement par Git s'impose (<a href="#echelle">chap. 18</a>)</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="grands">
+  <h2><span class="num">3</span>Ce que publient les grands acteurs, et ce que j'en ai repris</h2>
+  <p class="retenir">Ce que font OpenAI, Anthropic ou Google en interne, je n'en sais rien. Ce qu'ils publient (quotas, délestage, versions épinglées, page de statut, sécurité des LLM), le lab l'applique avec ses quatre machines.</p>
+  <p>Ces entreprises publient beaucoup : la documentation de leurs API, leurs pages de statut, leurs cadres de sécurité. On y retrouve des principes communs. Le tableau les met en face de ce que j'ai construit.</p>
+  <div class="tableau"><table>
+    <thead><tr><th>Principe (publié)</th><th>Chez les grands</th><th>Dans le micro-lab</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Des clés et des quotas</strong> par client : requêtes et jetons par minute, refus en 429 avec « réessayez dans… »</td><td><a href="https://platform.claude.com/docs/en/api/rate-limits" target="_blank" rel="noopener noreferrer">Anthropic</a>, <a href="https://developers.openai.com/api/docs/guides/rate-limits" target="_blank" rel="noopener noreferrer">OpenAI</a>, <a href="https://aistudio.google.com/docs/rate-limits" target="_blank" rel="noopener noreferrer">Google</a></td><td>Clés virtuelles LiteLLM, plafonds par clé, refus 429 + <code>retry-after</code> (<a href="#api">chap. 8</a>)</td></tr>
+      <tr><td><strong>Refuser vite plutôt que faire la queue</strong> quand on est saturé (« délestage »)</td><td>Le livre SRE de Google, <a href="https://sre.google/sre-book/handling-overload/" target="_blank" rel="noopener noreferrer">Handling Overload</a></td><td>Disjoncteurs et plafonds à la passerelle, requêtes simultanées limitées (<a href="#abus">chap. 13</a>)</td></tr>
+      <tr><td><strong>Plusieurs modèles, du plus rapide au plus capable</strong>, et un choix selon la tâche</td><td>Les gammes de modèles des trois acteurs, petites et grandes</td><td>Un routeur qui choisit le modèle <em>et</em> l'effort de réflexion (<a href="#routage">chap. 9</a>)</td></tr>
+      <tr><td><strong>Des versions épinglées</strong>, annoncées, retirées avec préavis</td><td>Politiques de dépréciation : <a href="https://platform.claude.com/docs/en/about-claude/model-deprecations" target="_blank" rel="noopener noreferrer">Anthropic</a>, <a href="https://developers.openai.com/api/docs/deprecations" target="_blank" rel="noopener noreferrer">OpenAI</a></td><td>Modèles téléchargés à une révision exacte et vérifiés par empreinte, alias stables (<a href="#moteur">chap. 6</a>)</td></tr>
+      <tr><td><strong>Une page de statut publique</strong></td><td><a href="https://status.claude.com/" target="_blank" rel="noopener noreferrer">status.claude.com</a>, <a href="https://status.openai.com/" target="_blank" rel="noopener noreferrer">status.openai.com</a></td><td><a href="/status/">/status/</a> : Grafana public, en lecture seule, isolé du chat (<a href="#supervision">chap. 14</a>)</td></tr>
+      <tr><td><strong>Une sécurité pensée pour les LLM</strong> : consommation non bornée, injection, chaîne d'approvisionnement…</td><td><a href="https://genai.owasp.org/llm-top-10/" target="_blank" rel="noopener noreferrer">OWASP Top 10 pour les LLM</a>, <a href="https://saif.google/" target="_blank" rel="noopener noreferrer">Google SAIF</a></td><td>Défense en profondeur, plafonds de réponse, images épinglées, relectures indépendantes (<a href="#securite">chap. 12</a>)</td></tr>
+      <tr><td><strong>Évaluer avant de déployer</strong></td><td><a href="https://www.anthropic.com/responsible-scaling-policy" target="_blank" rel="noopener noreferrer">Responsible Scaling Policy</a>, <a href="https://openai.com/index/updating-our-preparedness-framework/" target="_blank" rel="noopener noreferrer">Preparedness Framework</a>, <a href="https://deepmind.google/blog/strengthening-our-frontier-safety-framework/" target="_blank" rel="noopener noreferrer">Frontier Safety Framework</a></td><td>Beaucoup plus modestement : chaque changement passe une batterie de tests fonctionnels avant d'être considéré comme fait (aucune évaluation de qualité, <a href="#limites">chap. 20</a>)</td></tr>
+      <tr><td><strong>Dire qu'on parle à une IA</strong></td><td>Une exigence de transparence pour les chatbots en Europe (<a href="https://artificialintelligenceact.eu/article/50/" target="_blank" rel="noopener noreferrer">article 50 du règlement sur l'IA</a>)</td><td>Un bandeau visible en permanence dans le chat</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">Ce tableau résume des pages publiques consultées en décembre 2026. Pour les chiffres exacts (quotas, délais), fiez-vous aux pages elles-mêmes : elles changent souvent.</p>
+</section>
+
+<section id="kubernetes">
+  <h2><span class="num">4</span>Le socle : pourquoi Kubernetes, et comment</h2>
+  <p class="retenir">Kubernetes n'est pas là par principe. Sept besoins se cumulent, et il les couvre pour un coût que j'ai mesuré : de la complexité, et 17 à 24 % de la mémoire des nœuds.</p>
+  <h3>Sept besoins, et ce qu'il faudrait écrire sans lui</h3>
+  <p>L'objection d'abord, parce qu'elle est juste : pour faire tourner <em>un</em> modèle pour <em>une</em> personne, Kubernetes est de trop. Une machine virtuelle, Docker Compose et un proxy HTTPS suffiraient, et coûteraient moins cher. La question utile est de savoir de quoi le service a besoin, et ce qui le lui fournit au moindre coût total. J'ai compté sept besoins. Sans Kubernetes, chacun devient un script ou un outil à écrire, à tester et à maintenir soi-même.</p>
+  <div class="tableau"><table>
+    <thead><tr><th>Besoin</th><th>Sur une VM avec Docker Compose</th><th>Avec Kubernetes</th><th>Dans le lab</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Mettre à jour sans couper</strong></td><td>À scripter : démarrer la nouvelle version à côté, attendre qu'elle réponde, basculer le proxy, arrêter l'ancienne</td><td>Natif : mise à jour progressive, pilotée par les sondes de préparation</td><td>0 erreur pendant un redémarrage complet du chat (<a href="#fiabilite">chap. 15</a>)</td></tr>
+      <tr><td><strong>Survivre à la perte d'une machine</strong></td><td>Compose relance un conteneur, pas une machine : si la VM tombe, tout tombe</td><td>Les pods d'un nœud perdu sont recréés sur un autre</td><td>Le chat tourne en deux exemplaires, de préférence sur deux nœuds (<a href="#limites">chap. 20</a>)</td></tr>
+      <tr><td><strong>Empêcher le modèle d'affamer la plateforme</strong></td><td>Une VM par rôle, chacune à installer et à mettre à jour</td><td>Des pools de machines, des réservations de CPU et de mémoire déclarées pour chaque pod, des quotas par espace de noms</td><td>Le 4B a ses propres nœuds, une copie par machine ; chaque espace a son quota</td></tr>
+      <tr><td><strong>Cloisonner le réseau</strong></td><td>Un pare-feu par machine, écrit à la main</td><td>Des règles réseau déclarées (NetworkPolicy), versionnées avec le reste</td><td>17 + 15 contrôles réseau testés (<a href="#securite">chap. 12</a>)</td></tr>
+      <tr><td><strong>Imposer un socle de sécurité</strong></td><td>Relire chaque fichier Compose</td><td>Pod Security « restricted » : un pod non conforme est refusé à l'entrée, quel que soit son auteur</td><td>Refus constaté, avec la règle violée</td></tr>
+      <tr><td><strong>Rester dans l'état voulu</strong></td><td>Une modification faite à la main reste, et personne ne la voit</td><td>Des boucles de réconciliation ramènent sans cesse l'état réel à l'état déclaré</td><td>La même idée, réutilisée pour le chat (<a href="#chat">chap. 10</a>)</td></tr>
+      <tr><td><strong>Grandir sans changer d'architecture</strong></td><td>Passer à plusieurs VM oblige à tout refaire : répartition de charge, découverte des services, déploiement</td><td>Le même manifeste passe de 1 à N exemplaires, un pool de 1 à N machines</td><td>Fait le jour du lancement : j'ai demandé une deuxième copie du 4B, et le cluster a ajouté la machine tout seul (<a href="#cout">chap. 16</a>, <a href="#echelle">18</a>)</td></tr>
+    </tbody>
+  </table></div>
+  <p>Pris un par un, chacun de ces besoins se règle sans Kubernetes. C'est leur cumul qui fait pencher la balance : sept outils maison à faire coopérer, à documenter et à transmettre, face à un seul système standard, connu de très nombreux ingénieurs et proposé en version gérée par la plupart des hébergeurs. En entreprise, ce dernier point pèse lourd. À quelques extensions près (celles d'Envoy Gateway, <a href="#entree">chap. 7</a>), les mêmes manifestes tourneraient chez un autre fournisseur ou dans votre propre centre de données, et on dépend moins de son hébergeur.</p>
+  <p>Pourquoi un Kubernetes <strong>géré</strong> ? Faire tourner soi-même le plan de contrôle (les serveurs d'API, la base etcd, leurs mises à jour, leurs sauvegardes) est un métier à part entière, qui n'apporte rien de visible au service. Je le délègue, comme on délègue l'électricité.</p>
+  <h3>Ce que Kubernetes coûte, mesuré</h3>
+  <p>D'abord de la mémoire. Sur chaque nœud, une part est mise de côté pour le système, pour les composants de Kubernetes (kubelet, moteur de conteneurs) et pour une marge contre la saturation ; les applications n'y ont pas accès. J'ai mesuré <strong>24 %</strong> de la mémoire d'un nœud de 8 Go (5,5 Gio utilisables sur 7,25) et 17 % d'un nœud de 16 Go. Les agents du cluster (réseau, DNS) tournent ensuite comme des pods, sur ce qui reste. Une VM aurait aussi besoin de mémoire pour son système, mais de moins : sur de petites machines, l'écart se voit.</p>
+  <p>Ensuite de la complexité. Le lab compte près de 80 objets Kubernetes décrits en YAML : déploiements, services, règles réseau, routes… Chacun est simple, l'ensemble doit être organisé et testé. Il faut aussi des compétences : savoir lire un pod en échec, une règle réseau, une sonde. En entreprise, c'est souvent une équipe plateforme qui porte ce savoir pour les autres.</p>
+  <p>Enfin, on dépend du plan de contrôle. Ici, il est gratuit mais partagé, sans garantie de disponibilité. Quand il a été injoignable une dizaine de secondes, le site a pourtant continué de répondre (<a href="#fiabilite">chap. 15</a>) : le trafic des visiteurs ne passe pas par lui.</p>
+  <div class="encart clair"><p class="etiquette">Quand ne pas utiliser Kubernetes</p><p>Un seul service, une seule équipe, aucune exigence de disponibilité : une VM avec Docker Compose suffit. Si personne ne peut exploiter une plateforme, un service géré (un point d'accès d'inférence prêt à l'emploi, des conteneurs « serverless ») est plus raisonnable. Kubernetes devient rentable quand plusieurs services, plusieurs équipes, des exigences de disponibilité et de sécurité et de la croissance se cumulent. C'est le cas de tout service d'IA ouvert au public, et c'est ce que le lab reproduit.</p></div>
+  <figure>{{schema:cluster}}<figcaption>Le cluster : un plan de contrôle géré par l'hébergeur, et deux groupes de machines (des « pools ») aux rôles séparés.</figcaption></figure>
+  <h3>Deux pools, deux métiers</h3>
+  <p>Le pool « system » (2 machines de 4 vCPU et 8 Go) héberge la plateforme : passerelle, chat, API, bases, supervision, et le petit modèle de 0,6 milliard de paramètres, qui tient dans la marge. Le pool « inference » est réservé au modèle principal. Il est déclaré de 1 à 2 machines de 4 vCPU et 16 Go, et il en a 2 depuis le lancement, une par copie du 4B.</p>
+  <p>Pourquoi séparer ? Un modèle qui calcule prend tout le processeur qu'on lui laisse, et la plateforme ralentirait à côté de lui. Chaque pool grandit aussi selon sa propre contrainte, l'inférence selon la demande, la plateforme selon le nombre de services. À plus grande échelle, c'est ce qui permet de choisir un type de machine par métier : des GPU pour l'inférence, des machines ordinaires pour le reste.</p>
+  <p>Chaque pod déclare où il veut aller, au moyen d'une étiquette posée sur les nœuds (<code>nodeSelector</code>). C'est simple et lisible, et le modèle ne peut pas atterrir par hasard à côté de la base de données. Les copies du 4B ont une règle de plus, l'anti-affinité : jamais deux sur la même machine, puisque chacune a besoin de tout un processeur.</p>
+  <h3>Le cluster lui-même, en OpenTofu</h3>
+  <p>Le cluster et ses pools sont décrits avec OpenTofu, grâce au fournisseur Infomaniak. Du code plutôt que des clics dans la console, parce que chaque changement devient relisible avant d'être appliqué (OpenTofu affiche son plan, puis attend), reproductible et traçable. OpenTofu plutôt que Terraform, dont il est issu, parce qu'il est resté sous licence libre quand Terraform a changé la sienne, en 2023, et qu'il sait <strong>chiffrer son état</strong> sans outil supplémentaire. Ce n'est pas un détail : l'état contient des informations sensibles.</p>
+  <p>J'y ai écrit deux garde-fous noir sur blanc. Un plafond de capacité, d'abord : le plan est refusé s'il dépasse 20 vCPU, 64 Go ou 10 nœuds. Et un interrupteur qui éteint tous les nœuds en changeant une seule variable.</p>
+  <details class="code"><summary>Voir l'extrait OpenTofu (pools et garde-fou)</summary>
+<pre><code>locals {
+  active_pools = var.nodes_on ? var.pools : {}      # l'interrupteur : nodes_on = false → plus aucun nœud
+}
+
+resource "infomaniak_kaas" "cluster" {
+  # …
+  lifecycle {                                        # le plan est REFUSÉ si la capacité maximale dépasse le quota
+    precondition {
+      condition     = local.max_vcpu &lt;= var.quota_vcpu          # 20 vCPU
+      error_message = "Les pools demandent ${local.max_vcpu} vCPU : le quota est de ${var.quota_vcpu}."
+    }
+    # … idem pour la mémoire (64 Go) et le nombre de nœuds (10)
+  }
+}
+
+resource "infomaniak_kaas_instance_pool" "pool" {
+  for_each      = local.active_pools
+  kaas_id       = infomaniak_kaas.cluster.id
+  name          = each.key                           # « system » ou « inference »
+  flavor_name   = each.value.flavor                  # ex. a4-ram16-disk50-perf1
+  min_instances = each.value.min
+  max_instances = each.value.max
+  labels = { (var.label_key) = each.key }            # custom.kaas.infomaniak.cloud/workload = inference
+}</code></pre></details>
+  <h3>Des espaces de noms, chacun avec sa règle de sécurité et son quota</h3>
+  <p>Chaque famille d'applications vit dans son espace de noms : <code>edge</code> (l'entrée), <code>llm</code> (modèles, API, chat), <code>monitoring</code> (supervision), <code>site</code> (cet article). Sur chacun, Kubernetes impose le niveau « restricted » de Pod Security. Un pod qui demande à tourner en root, à garder des privilèges ou à monter le disque du nœud est refusé dès sa création, quel que soit son auteur.</p>
+  <p>Les trois espaces qui m'appartiennent (<code>llm</code>, <code>monitoring</code>, <code>site</code>) ont aussi un quota (ResourceQuota). Il borne ce que chaque brique peut réserver, pour qu'aucune ne prenne toute la mémoire du cluster. Il y fixe aussi à 0 le nombre de load balancers et de volumes : ce sont des ressources facturées à l'heure, et même une erreur de ma part ne peut plus en créer là.</p>
+  <div class="encart mesure"><p class="etiquette">Mesuré</p><p>Le cluster se crée en quelques minutes. J'ai essayé à blanc un pod non conforme (<code>--dry-run=server</code>) : il est refusé avec le message exact de la règle violée. Toutes nos images applicatives passent ce contrôle, y compris celles qui tournent en root par défaut (llama.cpp, Open WebUI), parce qu'on leur impose un utilisateur ordinaire et un système de fichiers en lecture seule.</p></div>
+</section>
+
+<section id="inference">
+  <h2><span class="num">5</span>Comprendre l'inférence en cinq minutes</h2>
+  <p class="retenir">Sur ces machines, un modèle écrit à la vitesse de sa mémoire, et la puissance de calcul compte peu : vitesse × taille ≈ constante. Pour écrire plus vite, il faut un modèle plus petit, d'où la quantification. La mémoire et le temps de lecture bornent aussi ce que le modèle peut garder en tête : 4 096 jetons par conversation ici.</p>
+  <p>Un modèle de langage ne lit pas des mots mais des <strong>jetons</strong>, des morceaux de mots. Sur le texte de cet article, avec le découpage de Qwen3, j'ai mesuré 0,62 mot par jeton en français et 0,75 en anglais, qui se découpe plus économiquement. Répondre se fait ensuite en deux temps très différents.</p>
+  <figure>{{schema:prefill}}<figcaption>La lecture de la question (prefill) se fait en bloc ; l'écriture de la réponse (decode) se fait un jeton à la fois.</figcaption></figure>
+  <ol>
+    <li><strong>La lecture (prefill).</strong> Le modèle avale toute la question d'un coup. C'est du calcul pur, et plus la question est longue, plus le premier mot tarde (le TTFT, <em>time to first token</em>).</li>
+    <li><strong>L'écriture (decode).</strong> Il produit un jeton, l'ajoute, produit le suivant… Pour chaque jeton, il relit tous ses paramètres en mémoire. Ce qui le limite, c'est donc la vitesse de la mémoire, bien plus que la puissance de calcul.</li>
+  </ol>
+  <p>Pour ne pas tout recalculer à chaque jeton, le modèle garde un résumé de ce qu'il a déjà lu : le <strong>cache KV</strong>. Pour servir plusieurs personnes à la fois, le moteur découpe ce cache en emplacements (<em>slots</em>) : ici quatre conversations à la fois sur chaque copie du 4B, deux sur le 0,6B. C'est le principe du « batching continu », à toute petite échelle.</p>
+  <h3>La fenêtre de contexte, calculée</h3>
+  <p>La fenêtre de contexte, c'est tout ce que le modèle peut « voir » d'un coup, compté en jetons : les consignes, tout l'historique de la conversation, votre question, et même la réponse qu'il est en train d'écrire. Ce qui dépasse n'existe pas pour lui. D'après sa fiche, Qwen3-4B en accepte 32 768 en natif (131 072 avec une technique d'extension appelée YaRN), et le fichier que je charge déclare 40 960 positions. Le lab en donne 4 096 par conversation : chaque copie du 4B dispose de 16 384 jetons, partagés entre ses quatre emplacements. Une conversation tient donc en 2 500 mots environ en français (0,62 mot par jeton), 3 000 en anglais (0,75), et une réponse en prend au plus 1 024 jetons.</p>
+  <p>Pourquoi si peu, alors que le modèle accepte huit fois plus ? Il faut faire le calcul. Pour chaque jeton gardé en contexte, le modèle stocke une clé et une valeur à chacune de ses couches : c'est le cache KV. Qwen3-4B a 36 couches et 8 têtes de clés-valeurs de 128 dimensions, stockées en 16 bits, soit 2 octets. Un jeton coûte donc 2 × 36 × 8 × 128 × 2 octets, c'est-à-dire <strong>144 Kio</strong>. Une conversation pleine (4 096 jetons) occupe 576 Mio, et les 16 384 jetons d'une copie, 2,25 Gio. Le modèle a 32 têtes d'attention, mais elles se partagent ces 8 têtes de clés-valeurs (on parle d'« attention groupée ») ; sans cette astuce, le cache serait 4 fois plus lourd, 576 Kio par jeton.</p>
+  <p>Avec 32 768 jetons par conversation, la mémoire ne suivrait pas : 4 conversations × 32 768 jetons × 144 Kio, cela fait 18 Gio, plus que toute la mémoire d'une machine (12,5 Gio utilisables). Mais le vrai mur, c'est le temps. Avant d'écrire son premier mot, le modèle doit lire tout ce qu'on lui envoie, et cette lecture ralentit à mesure que le contexte s'allonge. Je l'ai mesurée sur une copie au repos.</p>
+  <div class="tableau"><table>
+    <thead><tr><th>Contexte à lire</th><th>500 jetons</th><th>1 000 jetons</th><th>2 000 jetons</th><th>3 800 jetons</th></tr></thead>
+    <tbody>
+      <tr><td>Temps de lecture</td><td>11 s</td><td>22 s</td><td>49 s</td><td>116 s</td></tr>
+    </tbody>
+  </table></div>
+  <p>La lecture passe de 47 jetons par seconde pour 500 jetons à 40 pour 2 000, puis à 33 pour 3 800. À ce rythme, 32 768 jetons demanderaient plus d'un quart d'heure avant le premier mot. Ce qui sauve l'usage normal, c'est que le serveur réutilise ce qu'il a déjà lu d'une conversation tant qu'elle reste sur le même emplacement : à chaque nouveau message, il ne lit que ce message. Quand beaucoup de monde se partage les emplacements, une conversation peut perdre sa place, et tout doit être relu.</p>
+  <p>Au-delà de 4 096 jetons, la requête est refusée (contexte dépassé) et il faut commencer une nouvelle conversation, comme le dit le <a href="#essayer">mode d'emploi</a>. Open WebUI renvoie tout l'historique à chaque message : c'est pour cela qu'une longue conversation ralentit, puis finit par buter.</p>
+  <p>Tout se ramène à un compromis. À mémoire égale, plus d'emplacements veut dire plus de monde servi, et moins de contexte pour chacun. Les grands acteurs ont le même compromis sur GPU, mais repoussé bien plus loin par une mémoire beaucoup plus rapide, par le cache des débuts de conversation déjà lus (<em>prefix caching</em>) et par une gestion fine de ce cache, comme PagedAttention dans vLLM.</p>
+  <h3>La loi que j'ai mesurée : vitesse × taille ≈ constante</h3>
+  <p>Si l'écriture est limitée par la mémoire, un modèle deux fois plus petit devrait écrire deux fois plus vite. Je l'ai vérifié avec deux modèles sur la même machine.</p>
+  <figure>{{schema:bande-passante}}<figcaption>Deux modèles, deux vitesses, un même produit : la bande passante mémoire effective du processeur.</figcaption></figure>
+  <div class="tableau"><table>
+    <thead><tr><th>Mesuré sur 3 cœurs</th><th>Qwen3-4B, Q4_K_M ≈ 4,9 bits (2,50 Go)</th><th>Qwen3-1.7B, Q8_0 ≈ 8,5 bits (1,83 Go)</th></tr></thead>
+    <tbody>
+      <tr><td>Vitesse d'écriture</td><td>14,7 à 15,7 jetons/s</td><td>19,8 à 21,2 jetons/s</td></tr>
+      <tr><td>Premier mot (TTFT)</td><td>0,65 à 0,79 s</td><td>0,35 à 0,49 s</td></tr>
+      <tr><td><strong>Vitesse × taille</strong> (milieu des fourchettes)</td><td><strong>≈ 38,0 Go/s</strong></td><td><strong>≈ 37,5 Go/s</strong></td></tr>
+    </tbody>
+  </table></div>
+  <div class="encart clair"><p class="etiquette">En clair</p><p>Les deux produits se valent : le processeur relit environ 38 Go par seconde, et il ne peut pas faire mieux. La même loi gouverne les GPU des grands acteurs, avec une mémoire des dizaines de fois plus rapide. D'où la <strong>quantification</strong>, qui stocke chaque paramètre sur moins de bits. Au format Q4_K_M, le 4B utilise environ 4,9 bits par paramètre en moyenne : 2,50 Go pour environ 4 milliards de paramètres, contre environ 8 Go en 16 bits. La taille est divisée par un peu plus de 3, la vitesse multipliée d'autant, au prix d'un peu de précision.</p></div>
+</section>
+
+<section id="moteur">
+  <h2><span class="num">6</span>Le moteur : llama.cpp dans un pod</h2>
+  <p class="retenir">J'ai pris llama.cpp parce qu'il est fait pour le CPU et les modèles quantifiés. Comme il parle l'API standard, on pourrait le remplacer par vLLM sur GPU sans toucher au reste.</p>
+  <p>Sur GPU, les références sont vLLM et SGLang, et ce sont eux que je prendrais avec des cartes accélératrices. Sur CPU, llama.cpp l'emporte. Il est optimisé pour ce matériel et lit les modèles quantifiés au format GGUF, ce qui fait toute la vitesse (<a href="#inference">chap. 5</a>). Il fournit ce qu'un service de production exige : plusieurs conversations en parallèle, des métriques pour la supervision, un budget de réflexion. Et il parle la même API que les autres moteurs, celle d'OpenAI, devenue un standard de fait, si bien que changer de moteur ne toucherait ni la passerelle ni le chat. Le choix est <strong>réversible</strong>, et c'est ce qui le rend raisonnable.</p>
+  <p>Dans Kubernetes, un modèle est un pod qui démarre en trois temps.</p>
+  <ol>
+    <li><strong>Télécharger et vérifier.</strong> Un conteneur d'initialisation télécharge le fichier du modèle à une révision exacte du dépôt Hugging Face, puis vérifie son empreinte sha256. Fichier altéré ou autre version : le serveur ne démarre jamais.</li>
+    <li><strong>Charger.</strong> Le serveur met le modèle en mémoire ; une <em>sonde de démarrage</em> lui laisse jusqu'à cinq minutes.</li>
+    <li><strong>Servir.</strong> Dès que <code>/health</code> répond, la <em>sonde de préparation</em> le déclare prêt et le trafic arrive. Une <em>sonde de vivacité</em>, volontairement tolérante, le redémarre s'il se bloque : un modèle qui calcule n'est pas un modèle mort.</li>
+  </ol>
+  <div class="encart mesure"><p class="etiquette">Mesuré</p><p>Entre le pod planifié et le pod prêt, il faut 70 s pour le 4B (dont 33 s pour télécharger et vérifier 2,5 Go, et 15 s de chargement) et 35 s pour le 1,7B.</p></div>
+  <h3>Les réglages qui comptent</h3>
+  <ul>
+    <li>Trois cœurs réservés, <strong>sans limite de CPU</strong> : une limite provoquerait des à-coups (le <em>throttling</em>) qui ruineraient la latence.</li>
+    <li>Quatre conversations en parallèle sur chaque copie du 4B, qui se partagent 16 384 jetons de contexte, soit 4 096 chacune (<a href="#inference">chap. 5</a>). Deux copies, une par machine.</li>
+    <li>La réflexion coupée côté serveur. Les modèles Qwen3 savent réfléchir avant de répondre ; c'est utile, mais cher sur CPU. Seule la passerelle l'active, pour le routeur ou pour le modèle « qwen3-4b-reflexion », avec un budget plafonné (<a href="#routage">chap. 9</a>).</li>
+    <li>Pas d'interface web embarquée, et des métriques activées pour la supervision.</li>
+    <li>Une mémoire dimensionnée sur la mesure : le cache des conversations et les tampons réellement utilisés, plus le fichier du modèle, plus une marge. Une copie du 4B en utilise 6,9 Go ; je lui en réserve 9 Gio, avec une limite à 10 Gio. Le <a href="#lecons">chapitre 17</a> raconte ce qui arrive quand je me trompe.</li>
+  </ul>
+  <details class="code"><summary>Voir l'essentiel du manifeste du modèle</summary>
+<pre><code>replicas: 2                                        # deux copies du 4B…
+affinity: { podAntiAffinity: { requiredDuringScheduling…: [ { topologyKey: kubernetes.io/hostname } ] } }   # … jamais sur la même machine
+initContainers:
+  - name: telecharger-modele
+    image: curlimages/curl@sha256:935d…   # même l'outil de téléchargement est épinglé
+    command: [sh, -c, 'curl -fsSL -o /models/model.gguf "$MODEL_URL"
+                       &amp;&amp; echo "$MODEL_SHA256  /models/model.gguf" | sha256sum -c -']
+containers:
+  - name: llama
+    image: ghcr.io/ggml-org/llama.cpp@sha256:ce38…
+    args: [--model, /models/model.gguf, --ctx-size, "16384", --parallel, "4",
+           --threads, "3", --reasoning, "off", --reasoning-budget, "0",
+           --metrics, --no-webui, --load-mode, none]   # chargé en mémoire, pas lu sur le disque
+    securityContext: { runAsNonRoot: true, readOnlyRootFilesystem: true,
+                       allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+    resources: { requests: { cpu: "3", memory: 9Gi }, limits: { memory: 10Gi } }   # mesuré : 6,9 Go
+    startupProbe:   { httpGet: { path: /health, port: 8080 }, failureThreshold: 60 }
+    readinessProbe: { httpGet: { path: /health, port: 8080 } }</code></pre></details>
+</section>
+
+<section id="entree">
+  <h2><span class="num">7</span>La porte d'entrée : passerelle, HTTPS et routes</h2>
+  <p class="retenir">Une seule adresse publique, et derrière elle une passerelle standard (Gateway API) qui chiffre, aiguille et refuse. Une entreprise placerait devant une bordure (CDN, WAF, anti-DDoS) ; le lab n'en a pas, et j'explique pourquoi.</p>
+  <p>Toute la plateforme partage une seule adresse publique, donc un seul load balancer, facturé à l'heure (environ 18 € par mois). Un load balancer par application multiplierait ce coût, avec autant de certificats à gérer. Derrière lui, Envoy Gateway implémente le standard Kubernetes <em>Gateway API</em> : une passerelle (l'infrastructure, installée une fois pour toutes) et des routes (chaque application déclare les siennes, dans son propre espace).</p>
+  <p>Pourquoi Gateway API plutôt que l'API Ingress, plus ancienne et plus répandue ? Il y a d'abord l'actualité. L'un des contrôleurs Ingress les plus utilisés, Ingress NGINX, <a href="https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/" target="_blank" rel="noopener noreferrer">n'est plus maintenu depuis mars 2026</a> : plus de nouvelles versions, plus de correctifs de sécurité. Le projet Kubernetes demande à ses utilisateurs de migrer, vers Gateway API ou vers un autre contrôleur Ingress. L'API Ingress elle-même reste disponible, et Gateway API est celle qui lui succède.</p>
+  <p>Il y a surtout l'organisation. Gateway API <strong>sépare les rôles</strong> : l'équipe plateforme possède la passerelle (adresse, certificats, ports), et chaque équipe applicative déclare ses routes dans son propre espace, sans toucher à celles des autres. C'est le découpage d'une entreprise à plusieurs équipes, et c'est celui du lab, avec l'espace <code>edge</code> d'un côté et <code>llm</code>, <code>monitoring</code> et <code>site</code> de l'autre.</p>
+  <p>Une nuance, que la première version de cet article oubliait : seul le cœur du standard (Gateway, HTTPRoute) est portable. Les plafonds de débit, les disjoncteurs et les refus directs que j'utilise sont des extensions propres à Envoy Gateway (<code>BackendTrafficPolicy</code>, <code>HTTPRouteFilter</code>). Ce sont des objets typés, validés à l'écriture, ce qui vaut mieux qu'une annotation en texte libre qu'une faute de frappe rend silencieusement inopérante. Avec un autre contrôleur, il faudrait quand même les réécrire.</p>
+  <ul>
+    <li><code>/</code> → le chat · <code>/v1/…</code> → l'API · <code>/status/</code> → la supervision · <code>/article/</code> → cette page.</li>
+    <li>Le HTTPS est automatique : cert-manager obtient et renouvelle le certificat auprès de Let's Encrypt. On teste d'abord avec un certificat d'essai, puis on passe au vrai.</li>
+    <li>Seul ce qui est routé existe. L'administration de LiteLLM, Prometheus et les bases n'ont aucune route. La passerelle refuse même elle-même certains chemins d'Open WebUI inutiles au public, et la requête n'atteint jamais l'application.</li>
+    <li>Partout : HSTS, redirection http → https, protection contre l'affichage dans un cadre (clickjacking).</li>
+  </ul>
+  <div class="encart piege"><p class="etiquette">Piège rencontré</p><p>Je voulais limiter le débit par visiteur. En mesurant, j'ai découvert que la passerelle ne voit pas l'adresse des visiteurs : elle voit celle du load balancer, une adresse privée en 172.21.x. Une limite « par adresse » aurait traité tous les visiteurs comme un seul, et un abuseur aurait bloqué tout le monde. Les limites sont donc globales. Le vrai remède, le <em>PROXY protocol</em>, qui transmet l'adresse d'origine, est noté pour la suite.</p></div>
+  <h3>Et devant la passerelle ? CDN, WAF et anti-DDoS</h3>
+  <p>En entreprise, un service public ne s'expose presque jamais directement sur Internet. Il se place derrière un réseau de bordure, comme Cloudflare, Akamai, Fastly, ou l'offre de son cloud (AWS CloudFront et Shield, Google Cloud Armor…). Les visiteurs parlent à ce réseau, qui relaie vers le cluster. Il sert à trois choses.</p>
+  <ul>
+    <li><strong>Absorber les attaques par saturation (DDoS).</strong> Une attaque volumétrique remplit le tuyau réseau avant même d'atteindre la passerelle, et aucune règle Kubernetes n'y peut rien. Seul un réseau beaucoup plus gros que l'attaque, réparti dans le monde, peut l'encaisser.</li>
+    <li><strong>Filtrer (WAF, <em>Web Application Firewall</em>).</strong> Signatures d'attaques connues, robots, limites de débit par visiteur : la bordure voit l'adresse réelle et la transmet au cluster dans un en-tête. Cela réglerait le piège ci-dessus.</li>
+    <li><strong>Rapprocher le contenu (CDN).</strong> Les pages statiques, comme cet article, sont copiées dans des points de présence proches des lecteurs. Elles leur arrivent plus vite, et le cluster travaille moins.</li>
+  </ul>
+  <p>Cela a des contreparties. La bordure déchiffre tout le trafic, donc voit passer les conversations : c'est une question de confidentialité et de conformité, à trancher par contrat. Elle devient aussi un point de défaillance commun à des milliers de sites. Le 18 novembre 2025, une simple modification de droits dans une base de données de Cloudflare, sans la moindre attaque, a fait renvoyer des erreurs à ses services principaux pendant environ trois heures (<a href="https://blog.cloudflare.com/18-november-2025-outage/" target="_blank" rel="noopener noreferrer">rapport de Cloudflare</a>). Enfin, il faut verrouiller l'origine : si le cluster reste joignable directement, un attaquant contourne la bordure. On n'accepte alors que le trafic qui vient d'elle (liste d'adresses, certificat client, ou tunnel ouvert depuis le cluster vers la bordure).</p>
+  <div class="encart clair"><p class="etiquette">Pourquoi le lab n'en a pas</p><p>Son adresse provisoire contient… son adresse IP (<code>83-228-234-70.sslip.io</code>). N'importe qui contournerait une bordure en une seconde. Il faudrait un vrai nom de domaine et une origine verrouillée. Pour un mois de démonstration, j'accepte le risque : une attaque volumétrique rendrait le service injoignable le temps de l'attaque, sans donner accès à aucune donnée.</p></div>
+</section>
+
+<section id="api">
+  <h2><span class="num">8</span>La passerelle d'API : clés, quotas, refus rapide</h2>
+  <p class="retenir">Aucune application ne connaît l'adresse d'un modèle. Toutes passent par une passerelle d'IA qui tient les clés, les quotas, le routage et les replis, et qui répond 429 tout de suite quand un quota est dépassé.</p>
+  <p>Les serveurs de modèles n'ont pas de clé ; ils ne sont joignables que de l'intérieur du cluster. Devant eux, LiteLLM joue le rôle de passerelle d'API. Il offre une adresse unique, compatible OpenAI, et les fonctions qu'on attend d'un fournisseur.</p>
+  <ul>
+    <li><strong>Des clés virtuelles</strong>, une par application ou par personne, révocables instantanément. Le chat a la sienne, limitée aux modèles de conversation ; la recherche dans les documents en a une autre, qui ne voit que le modèle d'embeddings (moindre privilège).</li>
+    <li><strong>Des quotas par clé</strong> : requêtes par minute, jetons par minute, requêtes simultanées.</li>
+    <li><strong>Un refus rapide.</strong> Au-delà du quota, la réponse est un 429 immédiat, avec un en-tête <code>retry-after</code>. La clé du chat autorise 10 requêtes simultanées (et 240 par minute), autant que d'emplacements : deux copies du 4B à 4 places, plus 2 sur le 0,6B. En temps normal, aucune requête n'attend donc dans une file cachée, et la onzième reçoit directement un 429. Ce n'était pas le cas avant le lancement, et le <a href="#echelle">chapitre 18</a> montre ce que coûtait cette file.</li>
+    <li><strong>Un historique</strong> de consommation, dans PostgreSQL.</li>
+  </ul>
+  <p>Pourquoi une passerelle, plutôt que de brancher le chat directement sur les modèles ? Sans elle, chaque application devrait gérer ses propres clés, quotas, replis et comptes, et connaître l'adresse de chaque modèle. Avec elle, il n'y a qu'une porte : on change de modèle, de moteur ou même de fournisseur en modifiant une configuration, sans toucher aux applications. En entreprise, ce schéma porte un nom, la <strong>passerelle d'IA</strong> (<em>AI gateway</em>). C'est là qu'on attribue un budget à chaque équipe, qu'on audite qui consomme quoi, et qu'on bascule vers une API externe quand la capacité interne sature. En échange, on ajoute un composant critique, ici en un seul exemplaire (<a href="#limites">chap. 20</a>), et une dépendance de plus à surveiller (<a href="#securite">chap. 12</a>).</p>
+  <div class="encart mesure"><p class="etiquette">Mesuré</p><p>Avec une clé d'essai limitée à 6 requêtes par minute, j'ai obtenu <code>[200, 200, 200, 200, 429]</code>. Quatre succès seulement ? Mes essais précédents avaient déjà consommé deux requêtes dans la même minute. Le refus arrive avec les en-têtes <code>retry-after</code> et <code>x-ratelimit-*</code>. Une clé supprimée, elle, est refusée (401) dès la requête suivante.</p></div>
+  <p>LiteLLM publie aussi ses mesures pour la supervision. Par défaut, elles contiennent l'adresse IP du client, son e-mail, son navigateur et l'empreinte de sa clé. Comme ma supervision est publique, j'ai posé une liste blanche à la source : six métriques, sans aucune donnée personnelle. Prometheus ajoute un second verrou et rejette toute série qui porterait une étiquette personnelle.</p>
+</section>
+
+<section id="routage">
+  <h2><span class="num">9</span>Le routage et « l'effort » de réflexion</h2>
+  <p class="retenir">Avec le modèle « auto », un routeur choisit pour chaque question le modèle et l'effort de réflexion. Cet effort est un budget de jetons, fixé par la passerelle, qu'aucun client ne peut relever.</p>
+  <p>Faut-il envoyer « Bonjour ! » au même modèle que « Démontre que √2 est irrationnel » ? Les grands acteurs proposent des gammes de modèles, du plus rapide au plus capable. Le lab en a deux : Qwen3-0.6B (rapide, peu fiable) et Qwen3-4B (plus lent, plus juste). Si vous choisissez le modèle <code>auto</code>, un routeur décide à votre place.</p>
+  <figure>{{schema:routeur}}<figcaption>Le routeur de complexité : des règles locales (moins d'une milliseconde, aucun appel de modèle) donnent un score, le score donne un palier, le palier donne un modèle et un effort.</figcaption></figure>
+  <h3>« L'effort », sur un modèle ouvert ? Oui : c'est un budget</h3>
+  <p>Certains fournisseurs proposent un réglage d'« effort » de réflexion. Les modèles ouverts n'ont pas ce curseur, mais Qwen3 sait réfléchir avant de répondre, et llama.cpp accepte un budget de jetons de réflexion. L'effort, ici, c'est ce budget : 0, 192 ou 512 jetons.</p>
+  <div class="encart mesure"><p class="etiquette">Mesuré</p><p>J'ai posé deux fois « Combien font 17 × 23 ? » au même 4B. Sans réflexion, 13 jetons en 1,2 s. Avec, 528 jetons en 36 s. Il a produit 41 fois plus de jetons pour la même réponse (391). Sur CPU, l'effort se paie comptant.</p></div>
+  <p>Les seuils du routeur sont réglés sur des mesures. Sur douze questions types, les scores se rangent en groupes nets : salutations à −0,15, questions neutres à 0, questions techniques entre 0,10 et 0,125, code à 0,30. Les mots-clés par défaut étaient en anglais, j'y ai ajouté le français. Voici ce que fait le routeur, vérifié en direct le 2 décembre.</p>
+  <div class="tableau"><table>
+    <thead><tr><th>Palier</th><th>Ce qui y part</th><th>Modèle et effort</th></tr></thead>
+    <tbody>
+      <tr><td><strong>SIMPLE</strong></td><td>Tout message de moins de ~6 jetons, quel que soit son sens (« Bonjour ! », « Merci », mais aussi « Capitale du Japon ? »), et toute demande de traduction</td><td>Qwen3-0.6B, sans réflexion</td></tr>
+      <tr><td><strong>MEDIUM</strong></td><td>Les questions courantes et techniques (« Quelle est la capitale de la France ? », « Comment fonctionne la photosynthèse ? »)</td><td>Qwen3-4B, sans réflexion</td></tr>
+      <tr><td><strong>COMPLEX</strong></td><td>Le code</td><td>Qwen3-4B, 192 jetons de réflexion</td></tr>
+      <tr><td><strong>REASONING</strong></td><td>Une demande explicite de raisonnement (« raisonne étape par étape », « démontre », « calcule »…)</td><td>Qwen3-4B, 512 jetons de réflexion</td></tr>
+    </tbody>
+  </table></div>
+  <div class="encart piege"><p class="etiquette">Pièges rencontrés</p>
+    <ul>
+      <li>Le petit modèle a répondu « <em>La capitale de la France est Nancy</em> ». Router par complexité n'est pas router par risque : pour un modèle de 0,6 milliard de paramètres, une question factuelle courte n'a rien de simple. Les questions factuelles partent donc au 4B, sauf les très courtes, comme « Capitale du Japon ? ». C'est un compromis que j'assume, et c'est exactement le risque « Nancy ».</li>
+      <li>Un visiteur a signalé que « <em>Bonjour, résume-moi PostgreSQL</em> » partait vers le petit modèle, à cause du mot « bonjour ». Une salutation n'est plus un critère, seule la brièveté compte.</li>
+      <li>Un client pouvait imposer la réflexion en ajoutant un paramètre à sa requête, pour 30 fois plus de calcul. La passerelle fixe maintenant l'effort modèle par modèle et écarte les paramètres d'effort envoyés par le client ; un test le vérifie (13 jetons, pas 400). Vous pouvez toujours choisir « qwen3-4b-reflexion » dans la liste, mais avec 512 jetons au plus, et aucun paramètre n'active la réflexion sur les autres modèles.</li>
+    </ul></div>
+  <p>Reste un dernier mécanisme, les replis automatiques. Si le 4B est indisponible (ses deux copies en panne, par exemple), le 0,6B répond à sa place. C'est moins bien, mais c'est une réponse ; on parle de <em>dégradation contrôlée</em>.</p>
+</section>
+
+<section id="chat">
+  <h2><span class="num">10</span>Le chat : sans compte, sans état, sans coupure</h2>
+  <p class="retenir">Vous arrivez directement dans le chat, avec un compte jetable. Les données vivent hors des pods, dans PostgreSQL, et c'est ce qui permet de mettre le chat à jour sans le couper.</p>
+  <h3>Arriver directement dans le chat</h3>
+  <p>Comme sur ChatGPT ou Claude, on doit arriver directement dans la conversation, sans formulaire. Un petit service « invité » s'en charge.</p>
+  <figure>{{schema:invite}}<figcaption>La première visite crée un compte jetable et ouvre la session ; les suivantes vont directement au chat.</figcaption></figure>
+  <p>Chaque visiteur a son propre compte, mais ses conversations ne sont pas enregistrées : elles vivent dans son navigateur et disparaissent quand il recharge la page. Au début, elles l'étaient, et l'opérateur qui accède à la base (moi) aurait pu les lire. Je l'ai changé pendant ma seconde passe sur les abus (<a href="#abus">chap. 13</a>), pour deux raisons : ce qui n'est pas stocké ne peut pas fuiter, et ne peut pas remplir la base. Le prix, c'est l'absence d'historique. L'inscription directe et la connexion par mot de passe sont fermées au public ; seul le service invité crée des comptes, donc seul son plafond compte (<a href="#abus">chap. 13</a>). Les comptes inactifs depuis 36 heures sont purgés automatiquement.</p>
+  <h3>Sans état : la condition des mises à jour sans coupure</h3>
+  <p>Au début, le chat gardait ses données dans son propre pod. Chaque mise à jour effaçait donc comptes et conversations, et coupait le service une à deux minutes. Le remède est un principe central de la production : <strong>sortir l'état des applications</strong>.</p>
+  <p>PostgreSQL garde les comptes, les conversations et les vecteurs des documents (extension pgvector). Une seule base plutôt qu'une base vectorielle à part, c'est un seul système à sécuriser et à surveiller, et cela suffit largement à cette échelle. Redis coordonne les instances : la réponse s'affiche par une connexion « websocket » ouverte vers une instance, alors que la requête peut être traitée par l'autre. Les pods deviennent interchangeables. J'en fais tourner deux, et Kubernetes peut démarrer le nouveau avant d'arrêter l'ancien (<a href="#fiabilite">chap. 15</a>).</p>
+  <h3>Un état voulu, imposé en continu</h3>
+  <p>Un petit conteneur compagnon, le <strong>réconciliateur</strong>, compare toutes les 30 secondes la configuration du chat à celle écrite dans le code, et corrige l'écart. C'est l'idée même d'un contrôleur Kubernetes. Je l'ai ajouté après une surprise : Open WebUI refermait lui-même l'inscription à chaque création de l'administrateur. Ma commande d'ouverture affichait « ouvert », et les visiteurs recevaient une erreur. Seul l'essai de bout en bout, qui rejoue ce que vit un visiteur, l'a révélé.</p>
+  <div class="encart piege"><p class="etiquette">Piège rencontré : 2 791 jetons pour une question d'une ligne</p><p>Un vrai visiteur a obtenu une erreur « contexte dépassé » pour une question d'une ligne. Cette version d'Open WebUI ajoutait à chaque message la description de ses outils intégrés (historique, notes, mémoire, heure…), environ 2 791 jetons. Sur CPU, à 34 jetons/s de lecture, cela fait plus d'une minute avant le premier mot. Une fois ces outils coupés, le premier mot arrive en moins d'une seconde. Sur une petite machine, chaque jeton envoyé au modèle doit avoir une raison d'être là.</p></div>
+  <p>Pour rendre l'attente plus douce, un filtre affiche un message dès l'envoi de la question (« Le modèle lit votre question… ») et l'efface au premier mot. Le même filtre plafonne la longueur des réponses des visiteurs à 1 024 jetons.</p>
+</section>
+
+<section id="rag">
+  <h2><span class="num">11</span>Chercher dans ses documents : embeddings et RAG</h2>
+  <p class="retenir">Le RAG retrouve, grâce à des vecteurs, les passages de vos documents les plus proches de la question, puis les donne au modèle. La fonction marche, les tests le prouvent, mais je l'ai fermée au public.</p>
+  <p>Un modèle d'embeddings transforme un texte en une liste de nombres, un <em>vecteur</em>, de sorte que deux textes de sens proche donnent deux vecteurs proches. C'est la base du <strong>RAG</strong> (<em>retrieval-augmented generation</em>) : pour répondre à partir de vos documents, on cherche les passages les plus proches de la question, puis on les donne au modèle avec elle.</p>
+  <div class="encart mesure"><p class="etiquette">Mesuré</p><p>Avec Qwen3-Embedding-0.6B (vecteurs de 1 024 nombres), « Comment installer un cluster Kubernetes ? » est proche de « Les étapes pour déployer Kubernetes » (similarité 0,80) et loin de « Recette de la tarte aux pommes » (0,36). Dans le test de bout en bout, un document contenant un code secret est envoyé, découpé et vectorisé ; le chat retrouve ensuite le code (<code>KIWI-4242</code>) quand on lui pose la question.</p></div>
+  <p>Sur la démonstration publique, l'envoi de documents est fermé, parce qu'il ferait travailler le modèle d'embeddings pour n'importe qui. La fonction reste démontrée par les tests d'administration.</p>
+</section>
+
+<section id="securite">
+  <h2><span class="num">12</span>La sécurité, couche par couche</h2>
+  <p class="retenir">J'ai empilé cinq couches de protection, chacune testée. Deux relectures indépendantes ont pourtant trouvé ce que je n'avais pas vu, dont une faille sérieuse (CORS). Tout est corrigé, et rejoué par les tests.</p>
+  <p>Aucune protection n'est parfaite, alors on les empile : si une couche cède, la suivante limite les dégâts. C'est la <strong>défense en profondeur</strong>.</p>
+  <figure>{{schema:defense}}<figcaption>Cinq couches, de l'extérieur vers l'intérieur. Chacune a ses tests.</figcaption></figure>
+  <h3>Le réseau : tout est interdit, sauf ce qui est utile</h3>
+  <p>Par défaut, dans Kubernetes, tous les pods peuvent se parler et sortir sur Internet. J'ai inversé la règle avec des NetworkPolicy, appliquées ici par Cilium : un refus par défaut, puis une règle par flux légitime. Le chat ne parle qu'à LiteLLM, à sa base et à Redis ; LiteLLM ne parle qu'aux modèles et à sa base ; la base ne sort nulle part. Une exception vaut partout : la résolution de noms (DNS) reste ouverte.</p>
+  <div class="encart mesure"><p class="etiquette">Mesuré</p><p>Un pod « intrus », placé dans un autre espace, tente de joindre chaque service : tout est bloqué. Un pod témoin reste joignable, ce qui prouve que le blocage vient de la règle et non d'une panne. Au total, 17 contrôles côté chat et 15 côté supervision, témoin compris, tous conformes. Ni LiteLLM ni le chat ne peuvent sortir sur Internet, DNS mis à part.</p></div>
+  <h3>Les pods : le moins de pouvoir possible</h3>
+  <p>Aucun de nos pods applicatifs (espaces <code>llm</code>, <code>monitoring</code> et <code>site</code>) ne tourne en root. Tous ont un système de fichiers en lecture seule, aucune capacité Linux et aucun jeton d'accès à l'API Kubernetes, dont ils n'ont pas besoin. Ce n'est pas vrai de tout le cluster : les contrôleurs (Envoy Gateway, cert-manager) ont besoin d'un jeton d'API pour faire leur travail, et l'agent réseau de l'hébergeur (Cilium) tourne en mode privilégié.</p>
+  <p>Les secrets (clés, mots de passe) sont générés au déploiement, ne sont jamais affichés et ne passent jamais en argument d'une commande, où ils seraient visibles. La dernière partie de cette phrase n'est vraie que depuis la seconde relecture : Redis recevait son mot de passe en argument. Il le lit désormais dans un fichier de configuration privé.</p>
+  <h3>La chaîne d'approvisionnement : un cas réel</h3>
+  <p>Toutes nos images applicatives sont <strong>épinglées par leur empreinte</strong>, et non par une étiquette qui peut changer. Les contrôleurs installés par Helm (Envoy Gateway, cert-manager) sont épinglés par version de chart, et les modèles par leur sha256. Ce n'est pas de la paranoïa. LiteLLM, que j'utilise, a été compromis deux fois en 2026 : en mars sur PyPI (versions 1.82.7 et 1.82.8), puis en octobre, images Docker comprises (1.107.0). Ces versions piégées étaient conçues pour voler des identifiants (<a href="https://docs.litellm.ai/blog/security-incident-oct-21-2026" target="_blank" rel="noopener noreferrer">avis officiel</a>, <a href="https://securitylabs.datadoghq.com/articles/litellm-compromised-pypi-teampcp-supply-chain-campaign/" target="_blank" rel="noopener noreferrer">analyse de Datadog</a>).</p>
+  <p>J'en ai tiré trois règles. Épingler ne suffit pas : il faut aussi vérifier la signature de l'image (avec <code>cosign</code>). Il faut laisser mûrir une nouvelle version avant de la déployer, puisque l'incident d'octobre a été repéré en quelques heures. Et il faut confiner. Même compromis, mon LiteLLM n'a aucune sortie vers Internet (hors DNS) et ne détient que ses propres secrets. Il ne peut pas non plus lire la base du chat, ce qui était faux avant la seconde relecture : il se connectait à PostgreSQL avec le super-utilisateur. Chaque application a maintenant son propre compte, sans privilège, enfermé dans sa base.</p>
+  <p>Ces règles, je ne les applique pas encore toutes. J'ai bien vérifié la signature de l'image LiteLLM avec <code>cosign</code> le 2 décembre : elle est valide et désigne le pipeline de publication officiel de BerriAI sur GitHub. Mais une signature dit d'où vient l'image ; elle ne protège pas contre un pipeline de publication lui-même compromis. Et je n'ai pas respecté ma propre règle de maturation : la version déployée, 1.112.0, avait à peine un jour.</p>
+  <h3>Deux relectures indépendantes, et ce qu'elles ont trouvé</h3>
+  <p>Avant de partager le lien, j'ai fait auditer le site par un regard indépendant, qui ne connaissait pas mes conclusions. Il a testé de l'extérieur, comme un attaquant, et relu la configuration. Il a trouvé un vrai problème, que je n'avais pas vu.</p>
+  <div class="encart piege"><p class="etiquette">La faille la plus sérieuse</p><p>L'API du chat acceptait les requêtes de n'importe quel site, avec les cookies du visiteur : la configuration CORS par défaut, trop ouverte. Or le nom de domaine provisoire du lab se termine par <code>sslip.io</code>, et pour un navigateur, tous les <code>*.sslip.io</code> sont « le même site ». Un attaquant pouvait donc créer sa propre page <code>xxx.sslip.io</code> et lire les conversations des visiteurs qui l'ouvraient. C'est corrigé : seule l'adresse exacte du site est autorisée, et un test le vérifie.</p></div>
+  <p>Cette première revue a aussi trouvé la liste des comptes visible par un invité, une redirection ouverte via l'image de profil, deux chemins qui contournaient le plafond de messages et des métriques internes de Grafana exposées. Tout a été revérifié, corrigé, puis ajouté aux tests. Une seconde relecture, portant sur cet article, a trouvé le super-utilisateur de PostgreSQL et le mot de passe de Redis racontés plus haut, ainsi que plusieurs approximations dans l'article lui-même. Elles sont corrigées dans la version que vous lisez.</p>
+</section>
+
+<section id="abus">
+  <h2><span class="num">13</span>Quotas et abus : ce qui protège le service</h2>
+  <p class="retenir">Un abus ne peut pas faire grimper la facture, qui est fixe. Il peut en revanche rendre le service indisponible, alors trois étages de plafonds refusent vite au lieu de laisser une file s'allonger.</p>
+  <p>Un lien partagé publiquement attire des curieux, et parfois des scripts. Le budget ne risque rien, puisque rien ne se facture à la requête (<a href="#cout">chap. 16</a>). Ce qui est en jeu, c'est la disponibilité : dix emplacements de calcul en tout se remplissent vite (la mesure est au <a href="#echelle">chapitre 18</a>). Les protections sont sur trois étages, du plus extérieur au plus intérieur.</p>
+  <ol>
+    <li><strong>La passerelle</strong> applique des plafonds globaux par type de requête (messages, connexions, pages) et des disjoncteurs qui répondent 503 tout de suite plutôt que d'empiler. Ces plafonds valent par instance de la passerelle : avec deux instances, jusqu'au double (<a href="#echelle">chap. 18</a>).</li>
+    <li><strong>LiteLLM</strong> limite à 10 les requêtes simultanées de la clé du chat, autant que d'emplacements ; au-delà, c'est un 429 immédiat.</li>
+    <li><strong>Le chat et le moteur</strong> plafonnent les réponses à 1 024 jetons et le contexte à 4 096 jetons par conversation. La réflexion est plafonnée, jamais activable ni relevable par un paramètre.</li>
+  </ol>
+  <p>La création de comptes invités est plafonnée elle aussi. En test, une rafale de nouveaux visiteurs obtient 29 créations, puis une page « beaucoup de monde, réessayez dans une minute » (503 avec <code>Retry-After: 60</code>). Pourquoi 29, alors que j'ai écrit 20 par minute dans la configuration ? Le service invité compte en mémoire, réplique par réplique. Chacune de ses deux répliques accepte 20 créations par minute, soit jusqu'à 40 au total, et ses compteurs repartent de zéro à chaque redémarrage.</p>
+  <h3>La seconde passe sur les abus, et ce qu'elle a trouvé</h3>
+  <p>Avant de partager le lien, j'ai repris la question à l'envers : qu'est-ce qu'un visiteur peut faire avec sa session, à part discuter ? La réponse était « trop de choses ».</p>
+  <div class="encart piege"><p class="etiquette">Piège rencontré : un invité devenu administrateur</p><p>Sur une base neuve, Open WebUI donne le rôle d'administrateur au <em>premier</em> compte créé. Pendant un redéploiement, mon service invité est resté ouvert pendant qu'Open WebUI redémarrait sur une base vide : le premier compte créé a été un invité, et il est devenu administrateur. Le vrai compte administrateur n'a jamais été créé, et le filtre qui plafonne les réponses, que j'installe avec ce compte, non plus. Ce sont les tests qui l'ont vu : « l'administrateur ne se connecte pas », « 2 661 jetons au lieu de 1 024 ». Le compte fautif n'avait jamais servi après sa création (c'était très probablement la vérification automatique de mon propre script), et je l'ai rétrogradé aussitôt. Depuis, trois verrous indépendants : le service invité ne crée rien tant qu'Open WebUI n'a pas d'administrateur, il ne remet jamais une session qui ne soit pas « utilisateur », et le réconciliateur rétrograde toutes les 30 s tout administrateur inattendu. Le script de déploiement, lui, suspend le service invité tant que l'administrateur n'existe pas.</p></div>
+  <p>Le reste tenait en une phrase : un visiteur pouvait <em>écrire</em> dans l'application bien au-delà de ce que le chat demande. J'ai essayé de fermer les chemins un par un, puis j'ai changé de méthode. En pilotant un vrai navigateur pendant une visite normale, j'ai relevé ce que le chat écrit réellement : un message, et le fuseau horaire. La passerelle n'autorise plus que ces écritures (plus la fin de réponse et « arrêter la génération ») et refuse toutes les autres, comme le réseau refuse tout par défaut. Ce changement a fermé d'un coup trois portes que je n'avais pas vues : des réglages de plusieurs Mo acceptés et stockés en base, le modèle d'embeddings utilisable par n'importe qui, et deux points d'accès compatibles avec l'API d'Anthropic qui permettaient de discuter sans plafond de réponse ni limite de messages.</p>
+  <p>Ce même relevé a montré un défaut plus bête, et plus ancien. En chargeant la page, le navigateur recevait une vingtaine d'erreurs 503 sur les fichiers de l'interface. Mon disjoncteur, réglé à 100 requêtes simultanées pour tout le chat, sautait sous le poids d'un seul visiteur, qui en lance une centaine d'un coup. Le modèle est protégé plus loin (30 messages par minute, 10 requêtes simultanées par clé) : le disjoncteur est passé à 2 048, et un test vérifie désormais qu'un chargement de page complet ne reçoit aucun refus. Le plus vicieux est venu ensuite. Mes nouvelles règles étaient « acceptées » selon Kubernetes, et pourtant rien ne changeait : 2 Mo passaient malgré le plafond de taille, les écritures interdites aussi. En lisant enfin le journal des proxys Envoy, j'ai trouvé la phrase qui expliquait tout : la nouvelle configuration était <em>rejetée</em> (une de mes règles de limitation produisait un « descripteur en double »), et Envoy continuait de servir l'ancienne, sans bruit. Une règle corrigée plus tard, tout s'est appliqué d'un coup : la liste blanche, et un plafond de 256 Kio par requête (un message de 2 Mo reçoit désormais un refus 413). Depuis, après chaque changement de la passerelle, je ne me contente plus de son état « accepté » : je vérifie le journal des proxys, et un test rejoue l'effet attendu.</p>
+  <div class="encart clair"><p class="etiquette">Ce qui reste possible</p><p>Comme la passerelle ne voit pas l'adresse des visiteurs, les plafonds sont globaux. Un visiteur malveillant peut donc rendre le service « occupé » pour les autres pendant un moment. Il ne peut ni faire grimper la facture, ni lire les données d'autrui, ni sortir des quotas. Une attaque par saturation du réseau (DDoS), elle, dépasse tout ce que le cluster peut faire : c'est le rôle d'une bordure (<a href="#entree">chap. 7</a>), que le lab n'a pas.</p></div>
+</section>
+
+<section id="supervision">
+  <h2><span class="num">14</span>La supervision isolée et publique</h2>
+  <p class="retenir">Si le chat tombe, la page de statut continue de le dire, parce que la supervision vit dans son propre espace. Elle est publique, vraiment en lecture seule, et ne contient aucune donnée personnelle.</p>
+  <p>Une supervision qui vit dans le même espace que ce qu'elle surveille tombe avec lui. La mienne a son propre espace de noms et ses propres règles réseau, et le chat n'a aucun accès à elle.</p>
+  <ul>
+    <li><strong>Prometheus</strong> (privé, sans route publique) lit toutes les 5 secondes les mesures du moteur (chaque copie du 4B séparément), de la passerelle d'API et des embeddings : vitesse de génération, requêtes en cours et en attente, latence, délai avant le premier mot…</li>
+    <li><strong>Des sondes</strong> testent le site comme le ferait un visiteur, en HTTPS, certificat compris. Un pod « prêt » ne prouve pas que le service répond ; une requête réussie, si.</li>
+    <li><strong>Des règles d'alerte</strong> couvrent la panne d'un composant, la saturation, un certificat qui expire bientôt, et la vitesse de génération (<a href="#lecons">chap. 17</a>).</li>
+    <li><strong>Grafana</strong>, la vitrine, est <a href="/status/">public</a> et vraiment en lecture seule. Masquer le formulaire de connexion ne suffit pas : l'API accepte encore un mot de passe, et un anonyme peut toujours interroger la source de données. J'ai donc désactivé la connexion entièrement. Le tableau de bord est fourni par le code et non modifiable, et la source ne contient que des mesures agrégées.</li>
+  </ul>
+  <p>Un détail m'avait échappé au début : les liens de Grafana étaient cassés, parce que ses adresses relatives étaient réinterprétées sous <code>/status/</code>. Une application servie sous un sous-chemin doit le savoir, et il faut le lui dire.</p>
+  <div class="encart mesure"><p class="etiquette">Mesuré</p><p>10 cibles mesurées sur 10 (chaque copie du 4B compte pour une). Toutes les tentatives d'écriture d'un anonyme sont refusées (créer un tableau, modifier la source, se connecter en <code>admin/admin</code>…). La recherche d'étiquettes personnelles dans les mesures renvoie 0 série. Et pendant le test de charge du <a href="#echelle">chapitre 18</a>, qui poussait le chat jusqu'à la saturation, la page de statut a répondu à ses 421 chargements, sans une erreur.</p></div>
+</section>
+
+<section id="fiabilite">
+  <h2><span class="num">15</span>Mettre à jour sans couper, et ce que j'ai vraiment prouvé</h2>
+  <p class="retenir">Pods sans état, deux exemplaires, « un de plus, aucun de moins », arrêt en douceur : pendant un redémarrage complet du chat, j'ai mesuré 0 erreur. La preuve est réelle, mais plus étroite qu'une vraie montée de version.</p>
+  <p>Kubernetes sait remplacer une application progressivement, à condition qu'on lui en donne les moyens.</p>
+  <figure>{{schema:rolling}}<figcaption>La mise à jour progressive : la nouvelle instance doit être prête avant que l'ancienne ne s'arrête.</figcaption></figure>
+  <ul>
+    <li>Des pods sans état (<a href="#chat">chap. 10</a>), en deux exemplaires, de préférence sur deux nœuds différents.</li>
+    <li>Une stratégie « un de plus, aucun de moins » (<code>maxSurge: 1</code>, <code>maxUnavailable: 0</code>).</li>
+    <li>Un arrêt en douceur : une instance qui s'arrête attend 10 secondes, le temps que la passerelle cesse de lui envoyer des visiteurs, puis termine ses réponses en cours, avec 60 secondes en tout.</li>
+    <li>Un budget de perturbation (PodDisruptionBudget) : au moins une instance reste en service, même pendant une opération sur un nœud.</li>
+  </ul>
+  <div class="encart mesure"><p class="etiquette">Mesuré : la preuve</p><p>J'ai redémarré les deux instances du chat pendant qu'un visiteur simulé l'utilisait. Le remplacement a pris 67 secondes. Pendant ce temps, le visiteur a fait 106 chargements de page, 106 vérifications de session et 14 messages au modèle, soit 226 requêtes, avec <strong>0 erreur et 0 seconde d'interruption</strong>. Son compte existait toujours après, puisque son état est dans PostgreSQL.</p></div>
+  <p>Ce test prouve moins que son chiffre ne le laisse croire. C'était un redémarrage complet à version égale, avec des messages courts. Une vraie montée de version applique en plus des migrations de la base au démarrage, ce que ce test n'exerce pas. Et une réponse de 1 024 jetons à ~15 jetons par seconde dure environ 68 secondes, plus que les 60 secondes de l'arrêt en douceur (dont 10 d'attente) : une très longue réponse en cours pourrait être coupée. Je ne l'ai pas testé.</p>
+  <p>Deux incidents ont confirmé la mécanique en conditions réelles. Une configuration nginx invalide, écrite par moi, n'a jamais atteint les visiteurs : le nouveau pod a refusé de démarrer, et les anciens ont continué à servir. Et quand le plan de contrôle du cluster a été injoignable une dizaine de secondes, le site a continué de répondre, puisque le trafic ne passe pas par lui.</p>
+  <p>Un troisième m'a rappelé qu'une mise à jour sans erreur n'est pas forcément une mise à jour visible. En publiant la version anglaise de cet article, je ne voyais pas le sélecteur de langue apparaître chez moi. Le site n'envoyait aucune consigne de cache, et mon navigateur gardait l'ancienne page. Les pages sont maintenant revalidées à chaque visite.</p>
+  <p class="note">Le modèle 4B suit une autre règle. Chaque machine d'inférence n'a la place que pour une copie, mais il y en a deux : elles sont mises à jour l'une après l'autre, et pendant la minute environ où l'une redémarre (70 secondes mesurées, téléchargement et vérification compris), l'autre continue de servir, avec moitié moins de places. Le repli vers le 0,6B n'est plus nécessaire pour une mise à jour du 4B ; il reste pour une vraie panne.</p>
+</section>
+
+<section id="cout">
+  <h2><span class="num">16</span>Le coût, et pourquoi il ne peut pas déraper</h2>
+  <p class="retenir">Environ 12 centimes de l'heure, soit environ 83 € pour 30 jours, et rien à la requête. C'est aussi le maximum : le nombre de machines est borné dans le code, la facture aussi.</p>
+  <p>Rien ici ne se facture à la requête : pas d'API externe, pas de jetons achetés. Le coût est celui des machines allumées, et le trafic réseau des machines n'est pas facturé chez cet hébergeur, dans la limite d'un usage raisonnable. Un million de visiteurs ne coûterait donc pas un centime de plus. Ils verraient seulement « occupé ».</p>
+  <div class="tableau"><table>
+    <thead><tr><th>Poste</th><th>Prix</th><th>Quantité</th><th>€/heure</th></tr></thead>
+    <tbody>
+      <tr><td>Nœuds « system » (4 vCPU, 8 Go)</td><td>0,0199 €/h</td><td>2</td><td>0,0398</td></tr>
+      <tr><td>Nœuds « inference » (4 vCPU, 16 Go)</td><td>0,0255 €/h</td><td>2 (le maximum)</td><td>0,0510</td></tr>
+      <tr><td>Load balancer et adresse publique</td><td>≈ 0,025 €/h</td><td>1</td><td>0,0250</td></tr>
+      <tr><td><strong>Total</strong></td><td></td><td></td><td><strong>≈ 0,1158 €/h</strong></td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">Prix catalogue, hors TVA. Le load balancer est facturé en francs suisses ; je l'ai converti à environ 1 CHF pour 1 €.</p>
+  <p>Sur 30 jours (720 heures), cela fait environ <strong>83 €</strong>. Le pool d'inférence est plafonné à 2 machines dans le code, et il les a déjà : le coût actuel est donc aussi le coût maximum. Le plan de contrôle Kubernetes « partagé » est gratuit chez cet hébergeur, sans garantie de disponibilité. Tout cela est payé par les 300 € de crédits offerts par Infomaniak, valables jusqu'au 31 décembre 2026, et le lab sera détruit d'une seule commande à la fin de décembre.</p>
+  <div class="encart clair"><p class="etiquette">À savoir</p><p>Je n'ai pas trouvé de plafond de dépense imposé par l'hébergeur. La garantie est donc architecturale (un nombre de machines borné dans le code, aucun coût à la requête), pas contractuelle, et il faut surveiller soi-même le tableau de bord de facturation.</p></div>
+  <h3>Coût fixe ou facture à l'usage : un choix d'architecture</h3>
+  <p>J'ai choisi le coût fixe : la facture est bornée, la capacité aussi, et au-delà le service répond « occupé ». Une API externe facturée au jeton offre l'inverse, une capacité qui suit la demande et une facture qui la suit aussi, y compris celle d'un abuseur. En entreprise, on combine souvent les deux : une capacité de base réservée et amortie, et un débordement vers une API externe, derrière la même passerelle et avec un budget plafonné.</p>
+  <h3>Le palier suivant, franchi le jour du lancement</h3>
+  <p>J'avais chiffré ce palier à l'avance, en sachant qu'il ne suffisait pas d'allumer une machine : un second nœud d'inférence n'ajoutait rien tout seul, tant que le 4B tournait en une seule copie. Le jour du lancement, j'ai donc demandé une deuxième copie du 4B. Le pool d'inférence étant déclaré de 1 à 2 nœuds, l'autoscaler du cluster a vu qu'elle ne trouvait pas de place et a ajouté la deuxième machine tout seul, en quelques minutes ; l'anti-affinité place une copie par machine. Puis chaque copie est passée de 2 à 4 conversations à la fois, sans rien changer pour l'utilisateur (toujours 4 096 jetons par conversation). Le Service Kubernetes répartit les connexions entre les deux copies ; déclarer chaque copie dans LiteLLM, qui répartirait requête par requête, ferait un peu mieux. Pour environ <strong>18 € de plus par mois</strong> (0,0255 € de l'heure), la capacité du 4B a doublé, et le nombre de conversations qu'il sert en même temps a plus que doublé, de 2 à 8. La mesure est au <a href="#echelle">chapitre 18</a>.</p>
+</section>
+
+<section id="lecons">
+  <h2><span class="num">17</span>Douze pièges rencontrés en vrai</h2>
+  <p class="retenir">Douze surprises, toutes sorties d'une mesure ou d'un test, aucune de la lecture d'une documentation. Si je ne devais garder qu'une habitude de ce projet, ce serait celle-là : essayer de bout en bout, comme un visiteur.</p>
+  <p>Ce sont elles qui m'ont le plus appris, y compris celles qui sont de ma faute.</p>
+  <ol class="lecons">
+    <li><strong>Le DNS du cluster ne porte pas l'étiquette habituelle.</strong> C'est <code>k8s-app=coredns</code>, et non <code>kube-dns</code>. Une règle réseau écrite de mémoire aurait coupé la résolution de noms de toute la plateforme.</li>
+    <li><strong>« Pas de réflexion » côté serveur ne garantissait rien.</strong> Un client pouvait la réactiver par un simple paramètre.</li>
+    <li><strong>Le load balancer cache l'adresse des visiteurs.</strong> La passerelle voit la même adresse en 172.21.x pour tous, et une limite « par visiteur » aurait puni tout le monde.</li>
+    <li><strong>Open WebUI refermait lui-même l'inscription.</strong> La commande affichait « ouvert », les visiteurs recevaient une erreur. D'où le réconciliateur, qui corrige l'écart toutes les 30 secondes.</li>
+    <li><strong>2 791 jetons pour une question d'une ligne.</strong> Des outils intégrés invisibles, et plus d'une minute d'attente sur CPU.</li>
+    <li><strong>Un utilisateur ordinaire ne voyait aucun modèle.</strong> Le contrôle d'accès aux modèles d'Open WebUI était actif.</li>
+    <li><strong>« Nancy, capitale de la France ».</strong> Router par complexité n'est pas router par risque.</li>
+    <li><strong>Deux réglages qui ne plafonnaient rien.</strong> Ni <code>--n-predict</code> ni les paramètres par défaut ne bornaient la longueur d'une réponse : une requête qui demandait 3 000 jetons en obtenait 2 272.</li>
+    <li><strong>Une connexion muette est coupée après ~50 secondes</strong> par le load balancer. J'ai d'abord cru que cela ne gênait qu'une API sans streaming, pas le chat, qui diffuse mot à mot. Le test de charge m'a détrompé : une question restée en file plus de ~50 secondes sans recevoir un octet était coupée elle aussi (<a href="#echelle">chap. 18</a>).</li>
+    <li><strong>Tous les <code>*.sslip.io</code> sont « le même site »</strong> pour un navigateur. Avec une configuration CORS par défaut, c'était une porte ouverte.</li>
+    <li><strong>Un modèle à 0,12 jeton par seconde, sans la moindre erreur.</strong> En doublant le contexte du petit modèle, j'avais sous-estimé sa mémoire. Son conteneur était pile à sa limite, le noyau évinçait le fichier du modèle, et chaque jeton relisait le disque : 8 secondes par jeton, sans plantage ni alerte. Avec une mémoire dimensionnée sur la mesure, il est revenu à 33,8 jetons/s, et une alerte surveille désormais la vitesse de génération.</li>
+    <li><strong>Une option de trop, deux modèles à terre.</strong> J'ai déployé à la suite, sur les deux modèles, une option qui n'existe pas dans cette version du serveur. Les deux ont échoué, et le chat a été indisponible environ cinq minutes, de ma faute. Un repli ne sert à rien si tout tombe en même temps. Depuis, je change un modèle à la fois, et je vérifie chaque option dans l'aide de la version réellement déployée.</li>
+  </ol>
+</section>
+
+<section id="echelle">
+  <h2><span class="num">18</span>Passer à l'échelle, comme en entreprise</h2>
+  <p class="retenir">Ici, la ressource rare est la capacité d'inférence. Je l'ai mesurée : une dizaine de personnes qui discutent en même temps sont servies sans erreur, et au-delà le chat répond vite « occupé ». Chaque palier de trafic fait apparaître un nouveau goulot, et chaque pratique d'entreprise répond à l'un d'eux.</p>
+  <p>Un lab ne vaut que s'il dit comment il grandirait. La méthode est celle d'un vrai service : partir des mesures, trouver ce qui casse en premier, régler ce point-là, puis recommencer.</p>
+  <h3>La capacité, mesurée avant et après</h3>
+  <p>Je suis parti d'un calcul. Le 4B écrit environ 15 jetons par seconde ; une réponse de 300 jetons (une quinzaine de lignes) occupe donc un emplacement une vingtaine de secondes. Avec une seule copie et deux emplacements, cela donnait au mieux 6 réponses par minute, et c'était optimiste : les 15 jetons/s avaient été mesurés avec une seule requête, et le calcul ignorait la lecture de l'historique (<a href="#inference">chap. 5</a>) et la réflexion, qui ajoute de 13 à 35 secondes. J'en concluais qu'une dizaine d'utilisateurs actifs suffirait à saturer le lab.</p>
+  <p>Le jour du lancement, j'ai doublé le 4B et porté chaque copie à quatre conversations (<a href="#cout">chap. 16</a>), en mesurant avant et après, par le chemin réel d'un visiteur : HTTPS, passerelle, compte invité, Open WebUI, LiteLLM, modèle « auto », réponses de 300 jetons au plus. Premier essai, des rafales : N messages envoyés à la même seconde.</p>
+  <div class="tableau"><table>
+    <thead><tr><th>Messages à la même seconde</th><th>Avant (1 copie du 4B, 2 places)</th><th>Après (2 copies, 4 places chacune)</th></tr></thead>
+    <tbody>
+      <tr><td>4</td><td>Tous servis, premier mot en 18,8 s (médiane)</td><td>Tous servis, 1,6 s</td></tr>
+      <tr><td>6</td><td>5 servis, 1 connexion coupée, ~15 s</td><td>6 servis, 2,5 s</td></tr>
+      <tr><td>8</td><td>5 servis, 2 refus, 1 coupée</td><td>8 servis, 2,5 s</td></tr>
+      <tr><td>12</td><td>5 servis, 6 refus, 1 coupée</td><td>10 servis, 2 refus « occupé » (429), 0 coupée, 3,2 s</td></tr>
+    </tbody>
+  </table></div>
+  <p>À pleine charge, chaque réponse s'écrit moins vite : environ 9 jetons par seconde par personne avant, 5 à 6 après. Plus de monde est servi, chacun un peu plus lentement. Second essai, plus proche de la vraie vie : chaque personne simulée écrit, lit la réponse pendant 30 à 60 secondes, puis réécrit, et cela pendant 4 minutes. Le p95 est le délai que 95 % des réponses ne dépassent pas.</p>
+  <div class="tableau"><table>
+    <thead><tr><th>Personnes actives</th><th>Avant</th><th>Après</th></tr></thead>
+    <tbody>
+      <tr><td>6</td><td>18 réponses, 1 coupée, premier mot en 6,5 s (médiane)</td><td>19 réponses, 0 erreur, premier mot en 0,9 s (p95 : 10,9 s), ~7,4 jetons/s</td></tr>
+      <tr><td>10</td><td>20 réponses, 8 refus, 3 coupées, premier mot en 36 s</td><td>32 réponses, 0 refus, 0 erreur, premier mot en 1,0 s (p95 : 22 s), ~5,7 jetons/s</td></tr>
+    </tbody>
+  </table></div>
+  <div class="encart mesure"><p class="etiquette">Ce que le test a montré d'autre</p><p>Les connexions « coupées » d'avant n'étaient pas des pannes. C'étaient des questions restées en file plus de ~50 secondes sans recevoir un octet, que le load balancer a coupées au bout de son délai d'inactivité (<a href="#lecons">chap. 17</a>). Avec assez de places, la file a disparu, et les coupures avec elle. Pendant tout le test, le cluster n'a pas bougé : 4 machines, aucun pod en attente, aucun redémarrage. Une sonde chargeait en même temps l'article et la page de statut toutes les 2 secondes : 421 chargements chacun, 0 erreur, 0,18 s en moyenne (au pire 0,42 s pour l'article, et une fois 6,2 s pour la page de statut). Le chat saturé n'a pas fait tomber ses voisins.</p></div>
+  <div class="encart clair"><p class="etiquette">En clair</p><p>Une dizaine de personnes qui discutent en même temps sont servies sans erreur ; au-delà, le chat répond vite « occupé ». C'est mesuré, mais avec des questions courtes et des réponses de 300 jetons au plus. Une longue conversation coûte bien plus : si elle perd sa place, rien que 1 000 jetons d'historique demandent 22 secondes de lecture (<a href="#inference">chap. 5</a>). La capacité d'inférence reste la ressource rare, ici comme chez les grands, et les choix des chapitres précédents en découlent : refuser vite plutôt que faire attendre longtemps, plafonner la longueur des réponses, réserver la réflexion aux questions qui la justifient.</p></div>
+  <figure>{{schema:echelle}}<figcaption>Chaque palier de trafic fait apparaître un nouveau goulot d'étranglement. On ne règle que celui-là, puis on mesure à nouveau.</figcaption></figure>
+  <h3>Quatre pièges de la montée en charge, déjà visibles ici</h3>
+  <ol class="lecons">
+    <li><strong>Une limite « locale » se multiplie avec les instances.</strong> En préparant ce chapitre, j'ai vérifié dans la documentation d'Envoy un point qui m'avait échappé : une limite de débit locale <a href="https://gateway.envoyproxy.io/docs/tasks/traffic/local-rate-limit/" target="_blank" rel="noopener noreferrer">s'applique à une seule instance</a> de la passerelle. La nôtre tourne en deux exemplaires, donc nos « 30 messages par minute » en valent jusqu'à 60. Le service invité a le même travers, par réplique : jusqu'à 40 créations de comptes par minute au lieu de 20 (<a href="#abus">chap. 13</a>). Ici, c'est sans gravité, car LiteLLM borne en aval le nombre de requêtes simultanées. Avec vingt instances, en revanche, une limite locale ne limite plus grand-chose. La réponse est une limite globale, dont le compteur est partagé entre toutes les instances (Envoy s'appuie pour cela sur un service de limitation adossé à Redis). LiteLLM a la même contrainte : <a href="https://docs.litellm.ai/docs/proxy/load_balancing" target="_blank" rel="noopener noreferrer">à plusieurs instances, ses compteurs doivent être partagés dans Redis</a>, sinon chacune compte de son côté.</li>
+    <li><strong>Le processeur est un mauvais signal pour grandir.</strong> L'autoscaling classique de Kubernetes (le <em>Horizontal Pod Autoscaler</em>) ajoute des pods quand le CPU dépasse un seuil. Or un modèle qui écrit consomme tout son CPU, qu'il serve une conversation ou quatre : le CPU dit « plein » dès la première requête, et ne dit rien de la demande. Le bon signal, c'est la file d'attente, le nombre de requêtes qui attendent un emplacement libre. llama.cpp le publie déjà et Prometheus le collecte ; un outil comme KEDA sait faire grandir un déploiement sur ce genre de mesure. Détail révélateur, mon cluster n'a même pas l'API de métriques qu'exige l'autoscaling sur CPU.</li>
+    <li><strong>Le démarrage à froid arrive après le pic.</strong> Un nouveau pod du 4B met 70 secondes à servir (téléchargement et vérification de 2,5 Go, puis chargement), et une machine neuve ajoute quelques minutes : c'est ce qu'il a fallu au cluster pour ajouter la deuxième machine d'inférence, le jour du lancement. Un pic de trafic venu d'un réseau social monte bien plus vite que cela : la capacité supplémentaire arrive quand la vague est déjà là. Avec des modèles de dizaines de Go sur GPU, l'écart est pire encore. D'où trois pratiques : garder une capacité réservée et déjà chaude, rapprocher les modèles des machines (cache local, miroir interne), et délester proprement pendant le pic. Les API publiques le font ouvertement : Anthropic documente une erreur <a href="https://platform.claude.com/docs/en/api/errors" target="_blank" rel="noopener noreferrer"><code>overloaded_error</code> (529)</a> pour ces moments-là.</li>
+    <li><strong>L'état devient le maillon faible.</strong> Les pods sans état se multiplient sans effort, la base non. Mon PostgreSQL est unique et n'a pas de volume persistant, et LiteLLM reste en un seul exemplaire. Pour en faire tourner plusieurs, le vrai prérequis est le partage de ses compteurs dans Redis (point 1). Ses migrations de base (Prisma) prennent un verrou, donc plusieurs instances ne se gênent pas ; les sortir du démarrage reste une bonne pratique, pas un blocage. À l'échelle, on passe à une base gérée, ou à un opérateur Kubernetes (comme CloudNativePG) avec réplicas, sauvegardes continues et restauration à un instant donné. Et on teste régulièrement la restauration, parce qu'une sauvegarde jamais restaurée n'est qu'une hypothèse.</li>
+  </ol>
+  <h3>Les façons de faire en entreprise</h3>
+  <p>Le lab est piloté par une seule personne, pendant un mois. Une entreprise vit avec plusieurs équipes, des audits, des arrivées et des départs, des années d'exploitation. Chaque pratique ci-dessous répond à l'une de ces contraintes ; le tableau dit aussi ce que fait le lab avec ses moyens.</p>
+  <div class="tableau"><table>
+    <thead><tr><th>Pratique</th><th>Le problème qu'elle règle</th><th>Dans le lab</th><th>En entreprise</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Une bordure</strong> (CDN, WAF, anti-DDoS)</td><td>Une attaque par saturation, des robots, des visiteurs lointains</td><td>Aucune : exposition directe derrière le load balancer (<a href="#entree">chap. 7</a>)</td><td>Cloudflare, Akamai, Fastly ou l'offre du cloud, avec une origine verrouillée</td></tr>
+      <tr><td><strong>Déployer par Git</strong> (GitOps)</td><td>« Qui a changé quoi, quand, et comment revenir en arrière ? »</td><td>Des scripts lancés à la main, suivis de tests</td><td>Argo CD ou Flux : le cluster applique ce qui est fusionné dans Git, après relecture ; revenir en arrière, c'est annuler un commit</td></tr>
+      <tr><td><strong>Des politiques à l'admission</strong></td><td>Une règle qui dépend de la vigilance humaine finit par être oubliée</td><td>Pod Security « restricted »</td><td>En plus, Kyverno ou OPA Gatekeeper : registres autorisés, images signées obligatoires, limites de ressources exigées</td></tr>
+      <tr><td><strong>Une chaîne d'approvisionnement vérifiée</strong></td><td>Une dépendance compromise, comme LiteLLM deux fois en 2026</td><td>Images applicatives épinglées par empreinte, modèles par sha256</td><td>Signature vérifiée à l'admission (Sigstore), inventaire des composants (SBOM), analyse de vulnérabilités, miroir interne des images et des modèles</td></tr>
+      <tr><td><strong>Des secrets centralisés</strong></td><td>Un secret copié à la main finit dans un historique ou un ticket</td><td>Générés au déploiement, jamais affichés</td><td>Un coffre central (Vault, ou celui du cloud) synchronisé dans le cluster, avec rotation automatique</td></tr>
+      <tr><td><strong>Plusieurs équipes sur un cluster</strong></td><td>Une équipe ne doit ni voir, ni affamer, ni casser celle d'à côté</td><td>Un espace de noms par rôle, réseau cloisonné, un quota de ressources par espace (ResourceQuota), avec 0 load balancer et 0 volume</td><td>En plus : droits d'accès par équipe (RBAC), routes gérées par chaque équipe, et un quota qui devient l'enveloppe de chaque équipe</td></tr>
+      <tr><td><strong>Des budgets d'IA par équipe</strong> (FinOps)</td><td>Une facture d'inférence que personne ne sait expliquer</td><td>Des quotas par clé</td><td>Des budgets par équipe et par clé, la refacturation interne, des alertes de dépense, le coût par jeton suivi dans le temps</td></tr>
+      <tr><td><strong>Des objectifs de fiabilité</strong> (SLO)</td><td>« Disponible » ne veut rien dire sans chiffre</td><td>Sondes, alertes, page de statut</td><td>Des objectifs mesurés (par exemple : 99 % des premiers mots en moins de 2 secondes), un <a href="https://sre.google/sre-book/embracing-risk/" target="_blank" rel="noopener noreferrer">budget d'erreur</a> qui arbitre entre nouveautés et stabilité, une astreinte, des analyses d'incident sans recherche de coupable</td></tr>
+      <tr><td><strong>Suivre une requête de bout en bout</strong></td><td>« Pourquoi cette réponse a-t-elle mis 40 secondes ? »</td><td>Des métriques agrégées</td><td>Des traces distribuées (OpenTelemetry), de la passerelle jusqu'au moteur, et des journaux centralisés</td></tr>
+      <tr><td><strong>La gouvernance des données</strong></td><td>Conversations, données personnelles, obligations légales</td><td>Conversations des visiteurs jamais enregistrées, aucune donnée personnelle dans les métriques, comptes purgés après 36 heures</td><td>Des durées de conservation écrites, le chiffrement, un journal d'audit, la localisation des données, une analyse d'impact</td></tr>
+      <tr><td><strong>Une sécurité propre aux LLM</strong></td><td>Injection de consignes, contenus dangereux, fuite de données</td><td>Réponses plafonnées ; réflexion plafonnée, jamais activable ni relevable par un paramètre</td><td>Modération en entrée et en sortie, détection d'injection, red teaming et évaluations avant chaque nouveau modèle</td></tr>
+    </tbody>
+  </table></div>
+  <h3>Et chez les très grands</h3>
+  <p>Au-delà, les principes restent les mêmes, mais tout change d'ordre de grandeur.</p>
+  <ul>
+    <li>Des GPU, ou des puces dédiées, avec une mémoire des dizaines de fois plus rapide. La loi « vitesse × taille » du <a href="#inference">chapitre 5</a> s'applique toujours, avec un tout autre plafond.</li>
+    <li>Des moteurs faits pour le GPU (vLLM, SGLang…), avec un batching continu à grande échelle, un cache des débuts de conversation déjà lus (<em>prefix caching</em>) et du décodage spéculatif.</li>
+    <li>La lecture et l'écriture séparées sur des machines différentes, et un routage qui envoie chaque requête là où son contexte est déjà en cache. Des projets ouverts comme <a href="https://cloud.google.com/blog/topics/ai-infrastructure/llm-d-1-0-an-open-source-stack-for-distributed-inference" target="_blank" rel="noopener noreferrer">llm-d</a> apportent cette approche à Kubernetes.</li>
+    <li>Plusieurs régions, pour la latence, la résilience et la localisation des données.</li>
+  </ul>
+  <p>Le lab ne fait pas tout cela. Mais chaque ligne de ce chapitre répond à un problème que j'ai touché du doigt ici, en petit : une limite qui ne limite pas, un démarrage trop lent pour un pic, une base unique. On comprend pourquoi ces pratiques existent le jour où l'on voit ce qui casse sans elles.</p>
+</section>
+
+<section id="reproduire">
+  <h2><span class="num">19</span>Reproduire chez vous</h2>
+  <p class="retenir">Six étapes pour tout déployer, six commandes pour tout prouver, et la version exacte de chaque brique.</p>
+  <p>Tout est piloté par de petits scripts, dans l'ordre des chapitres. Chaque étape a sa commande de déploiement et sa commande de preuve.</p>
+<pre><code># 1. Le cluster et ses pools (OpenTofu, état chiffré)
+bash scripts/k0.sh deployer
+# 2. La passerelle (Envoy Gateway) et le HTTPS automatique (cert-manager)
+bash scripts/k2.sh controleurs &amp;&amp; bash scripts/k2.sh passerelle prod
+# 3. Les modèles (téléchargés à une révision exacte, vérifiés par sha256 ; deux copies du 4B)
+bash scripts/k3.sh deployer 4b &amp;&amp; bash scripts/k3.sh deployer 0.6b
+# 4. L'API, le chat, l'état, le service invité, le réseau, les routes
+bash scripts/k4.sh deployer &amp;&amp; bash scripts/k4.sh public
+# 5. Cet article, puis la supervision
+bash scripts/site.sh deployer &amp;&amp; bash scripts/k5.sh deployer
+# 6. Un quota par espace de noms (ressources bornées, 0 load balancer, 0 volume)
+kubectl apply -f platform/quotas.yaml
+
+# Les preuves
+bash scripts/k4.sh tester        # bout en bout : HTTPS, clés, quotas, chat, RAG, invité, revue de sécurité
+bash scripts/k4.sh reseau        # 17 contrôles réseau
+bash scripts/k4.sh routage       # routage, effort, tentatives d'abus
+bash scripts/k4.sh sans-coupure  # mise à jour pendant qu'un visiteur l'utilise
+bash scripts/k5.sh tester        # supervision : lecture seule, aucune donnée personnelle
+K4_PUBLIC=https://&lt;hôte&gt; python3 -I scripts/k10-charge.py   # test de charge par le chemin d'un visiteur</code></pre>
+  <h3>Les versions utilisées</h3>
+  <div class="tableau"><table>
+    <thead><tr><th>Brique</th><th>Version</th></tr></thead>
+    <tbody>
+      <tr><td>Kubernetes (géré, Infomaniak) · OpenTofu</td><td>1.37 · 1.11</td></tr>
+      <tr><td>Envoy Gateway · cert-manager · Cilium</td><td>1.10.0 · 1.21.3 · fourni par l'hébergeur</td></tr>
+      <tr><td>llama.cpp (serveur)</td><td>server-v1.1.0</td></tr>
+      <tr><td>Modèles</td><td>Qwen3-4B (Q4_K_M) · Qwen3-0.6B (Q8_0) · Qwen3-Embedding-0.6B (Q8_0)</td></tr>
+      <tr><td>LiteLLM · Open WebUI</td><td>1.112.0 · 0.13.5</td></tr>
+      <tr><td>PostgreSQL + pgvector · Redis</td><td>17 · 7.4</td></tr>
+      <tr><td>Prometheus · blackbox exporter · Grafana</td><td>3.16.0 · 0.29.1 · 13.3.2</td></tr>
+    </tbody>
+  </table></div>
+  <details class="code"><summary>Voir un exemple : le refus réseau par défaut et une règle d'autorisation</summary>
+<pre><code>apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: refus-par-defaut, namespace: llm }
+spec: { podSelector: {}, policyTypes: [Ingress, Egress] }     # personne n'entre, personne ne sort
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: llama-entrees, namespace: llm }
+spec:
+  podSelector: { matchLabels: { app: llama } }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [ { podSelector: { matchLabels: { app: litellm } } } ]   # simplifié : la vraie règle laisse aussi Prometheus lire les métriques
+      ports: [ { protocol: TCP, port: 8080 } ]</code></pre></details>
+  <details class="code"><summary>Voir un exemple : le routeur de LiteLLM (modèle et effort)</summary>
+<pre><code>- model_name: auto
+  litellm_params:
+    model: auto_router/complexity_router
+    complexity_router_config:
+      return_raw_model_name: true
+      tier_boundaries: { simple_medium: -0.02, medium_complex: 0.2, complex_reasoning: 0.6 }
+      tiers:
+        SIMPLE: qwen3-0.6b               # messages très courts, traductions
+        MEDIUM: qwen3-4b                 # questions courantes et techniques, sans réflexion
+        COMPLEX: qwen3-4b-effort-192     # code : 192 jetons de réflexion
+        REASONING: qwen3-4b-reflexion    # raisonnement demandé : 512 jetons</code></pre></details>
+  <details class="code"><summary>Voir un exemple : un chemin fermé au public, par la passerelle</summary>
+<pre><code>apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: HTTPRouteFilter
+metadata: { name: refus-public, namespace: llm }
+spec:
+  directResponse:
+    statusCode: 403
+    body: { type: Inline, inline: '{"detail": "Non disponible sur cette démonstration publique."}' }
+# … puis, dans la route du chat :
+- matches: [ { path: { type: PathPrefix, value: /api/v1/users/search } } ]
+  filters: [ { type: ExtensionRef, extensionRef: { group: gateway.envoyproxy.io, kind: HTTPRouteFilter, name: refus-public } } ]</code></pre></details>
+</section>
+
+<section id="limites">
+  <h2><span class="num">20</span>Les limites, honnêtement</h2>
+  <p class="retenir">Le lab a des trous, et les voici : des modèles petits, des données temporaires, ni bordure ni limite par visiteur, plusieurs points uniques de défaillance, et aucune évaluation de la qualité des réponses.</p>
+  <ul>
+    <li><strong>Les modèles sont petits et lents.</strong> C'est le sujet, pas un défaut caché. Et la capacité est petite elle aussi : au-delà d'une dizaine de personnes à la fois, le chat répond « occupé », et une longue conversation finit par buter sur ses 4 096 jetons (<a href="#echelle">chap. 18</a>).</li>
+    <li><strong>Les données sont temporaires.</strong> La base vit dans un dossier temporaire du cluster : elle survit aux mises à jour des applications, pas à la recréation de son propre pod. Or ce pod peut disparaître (vidange d'un nœud, maintenance de l'hébergeur, panne), et il emporte avec lui les clés de LiteLLM : le chat reste alors en panne jusqu'à ce que je relance le script de déploiement. La base n'a ni volume persistant, ni sauvegarde, ni budget de perturbation.</li>
+    <li><strong>Pas de limite par visiteur</strong>, tant que le load balancer ne transmet pas l'adresse d'origine. Et les limites « locales » valent par instance : jusqu'au double de la valeur écrite pour la passerelle, jusqu'à 40 créations de comptes par minute au lieu de 20 pour le service invité (<a href="#echelle">chap. 18</a>).</li>
+    <li><strong>Pas de bordure</strong> (CDN, WAF, anti-DDoS) : une attaque par saturation du réseau rendrait le service injoignable (<a href="#entree">chap. 7</a>).</li>
+    <li><strong>LiteLLM en un seul exemplaire</strong>, donc un point unique de défaillance. Pour le dédoubler, il faut d'abord partager ses compteurs dans Redis.</li>
+    <li><strong>Deux exemplaires du chat, pas toujours sur deux nœuds.</strong> La répartition sur des nœuds différents n'est qu'une préférence, et au moment où j'écris, les deux sont sur le même. Une règle stricte bloquerait la mise à jour progressive, qui a besoin d'une place libre pour le nouvel exemplaire : avec deux nœuds seulement, c'est un compromis.</li>
+    <li><strong>Aucun chiffrement entre services</strong> à l'intérieur du cluster. Cilium sait le faire avec WireGuard, mais ce n'est pas activé ici.</li>
+    <li><strong>Chaque démarrage d'un modèle dépend de Hugging Face</strong>, faute de cache local : le fichier est retéléchargé à chaque fois.</li>
+    <li><strong>Des sorties Internet larges pour les modèles.</strong> Les pods des modèles gardent en permanence une sortie HTTPS (port 443) vers n'importe quelle adresse publique, pour tout le pod, serveur compris, alors qu'elle ne sert qu'au téléchargement initial. La résolution DNS, elle, reste ouverte partout.</li>
+    <li><strong>Aucune évaluation de qualité.</strong> Ni le routeur ni les modèles ne passent un jeu de questions de référence ou des tests de non-régression, seulement des tests fonctionnels. Je sais que « Capitale du Japon ? » part au petit modèle, mais je ne mesure pas combien de réponses fausses cela produit.</li>
+    <li><strong>Pas de modération du contenu</strong> : un petit modèle peut dire des bêtises, ou pire. Le bandeau le rappelle.</li>
+    <li><strong>Les alertes ne préviennent encore personne</strong> : elles s'affichent sur la page de statut, sans être envoyées.</li>
+    <li><strong>Une seule zone, un seul plan de contrôle partagé</strong>, et une durée de vie d'un mois.</li>
+  </ul>
+  <p>Si cet article vous a appris quelque chose, le meilleur retour est d'<a href="/">essayer le chat</a>, de regarder la <a href="/status/">supervision</a> réagir, et, si vous le souhaitez, de <a href="https://ko-fi.com/hidigoudi" target="_blank" rel="noopener noreferrer">soutenir le projet</a>. Merci de m'avoir lu jusqu'ici.</p>
+</section>

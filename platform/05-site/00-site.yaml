@@ -1,0 +1,156 @@
+# L'article, servi par le cluster sous /article/ : nginx statique, sans base de données.
+# Même traitement que le reste (namespace à part, restricted, refus réseau par défaut, image épinglée, 2 répliques).
+# Les pages sont dans un ConfigMap (1 Mo max) : `bash scripts/site.sh publier` les met à jour sans reconstruire d'image.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: site
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nginx-conf
+  namespace: site
+data:
+  default.conf: |
+    # Sans Cache-Control, le navigateur gardait l'ancienne version anglaise après une publication.
+    # HTML revalidé à chaque visite (304 si inchangé), le reste gardé une heure.
+    map $sent_http_content_type $cache_article {
+      ~^text/html  "no-cache";
+      default      "public, max-age=3600";
+    }
+    server {
+      listen 8080;
+      server_name _;
+      server_tokens off;
+      absolute_redirect off;        # sinon le port interne 8080 fuit dans les redirections
+      root /usr/share/nginx/html;
+
+      # Un seul script (le sommaire), autorisé par son sha256 : __SCRIPT_CSP__ est rempli par site.sh depuis
+      # article/csp-script.txt, généré par article/build.py. Tout autre script est refusé.
+      add_header Content-Security-Policy "default-src 'none'; script-src __SCRIPT_CSP__; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" always;
+      add_header X-Content-Type-Options "nosniff" always;
+      add_header Referrer-Policy "same-origin" always;
+      add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()" always;
+      add_header Cross-Origin-Opener-Policy "same-origin" always;
+      add_header Cache-Control $cache_article always;
+
+      location = /article { return 301 /article/; }
+      location = /robots.txt { alias /usr/share/nginx/html/article/robots.txt; default_type text/plain; }
+      location = /sitemap.xml { alias /usr/share/nginx/html/article/sitemap.xml; default_type application/xml; }
+      # Un ConfigMap n'a pas de sous-dossiers : la version anglaise est index-en.html.
+      location = /article/en { return 301 /article/en/; }
+      location = /article/en/ { try_files /article/index-en.html =404; }
+      # Open WebUI charge /static/custom.css (vide par défaut) : on y sert le style des liens du bandeau.
+      location = /static/custom.css { alias /usr/share/nginx/html/article/chat.css; default_type text/css; add_header Cache-Control "no-cache" always; }
+      location /article/ { try_files $uri $uri/index.html =404; }
+      location / { return 404; }
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: article
+  namespace: site
+  labels: { app: article }
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector:
+    matchLabels: { app: article }
+  template:
+    metadata:
+      labels: { app: article }
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        custom.kaas.infomaniak.cloud/workload: system
+      affinity:
+        podAntiAffinity:               # une réplique par nœud si possible
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector: { matchLabels: { app: article } }
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        runAsGroup: 101
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: nginx
+          # nginx-unprivileged 1.29.8-alpine (11/05/2026), empreinte de l'index multi-architecture.
+          image: nginxinc/nginx-unprivileged@sha256:0c79d56aee561a1d81c63f00eee5fb5fe29279560cdc55e91425133104c7fbe6
+          ports:
+            - { name: http, containerPort: 8080 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: conf, mountPath: /etc/nginx/conf.d/default.conf, subPath: default.conf, readOnly: true }
+            - { name: page, mountPath: /usr/share/nginx/html/article, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+            - { name: cache, mountPath: /var/cache/nginx }
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          readinessProbe:
+            httpGet: { path: /article/, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /article/, port: http }
+            periodSeconds: 30
+            failureThreshold: 4
+      volumes:
+        - { name: conf, configMap: { name: nginx-conf } }
+        - { name: page, configMap: { name: article, optional: true } }   # créé par scripts/site.sh publier
+        - { name: tmp, emptyDir: {} }
+        - { name: cache, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: article
+  namespace: site
+  labels: { app: article }
+spec:
+  selector: { app: article }
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+---
+# Tout refusé, sauf la passerelle vers 8080. Aucune sortie.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: refus-par-defaut
+  namespace: site
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: article-entrees
+  namespace: site
+spec:
+  podSelector:
+    matchLabels: { app: article }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: envoy-gateway-system }
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: envoy
+              gateway.envoyproxy.io/owning-gateway-name: public
+      ports:
+        - { protocol: TCP, port: 8080 }

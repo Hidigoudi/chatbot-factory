@@ -1,0 +1,664 @@
+<header class="hero">
+  <p class="surtitre">Inference micro-lab · December 2026</p>
+  <h1>I rebuilt the hidden factory behind a chatbot. No GPU, €0.12 an hour.</h1>
+  <p class="chapo">ChatGPT, Claude and Gemini are more than a model. Around each one runs a factory you never see: API keys and quotas, a router that decides which model answers, guardrails, monitoring, updates that don't cut anyone off, a supply chain that someone has to watch. I rebuilt that factory on four small rented machines, with two small open models, for about <strong>12 euro cents an hour</strong>. Every figure here is measured or sourced, and I own up to what I got wrong. The whole thing is running while you read.</p>
+  <div class="actions">
+    <a class="bouton principal" href="/">💬 Try the chat</a>
+    <a class="bouton" href="/status/">📊 See the live service status</a>
+  </div>
+  <ul class="chiffres">
+    <li><strong>≈ 15</strong><span>tokens/s on CPU (Qwen3-4B)</span></li>
+    <li><strong>10</strong><span>people active at once, 0 errors (measured)</span></li>
+    <li><strong>0</strong><span>errors during a full restart of the chat</span></li>
+    <li><strong>2</strong><span>models, routed by question</span></li>
+    <li><strong>17</strong><span>network checks, all passing</span></li>
+    <li><strong>≈ €83</strong><span>for 30 days</span></li>
+  </ul>
+  <p class="avertissement">⚠️ Fair warning: these are <strong>small, quantized open-weight models running on CPU, with no GPU</strong>. They are slow, and sometimes badly wrong. This lab exists to show how a model is served in production; it doesn't compete with ChatGPT.</p>
+</header>
+
+<div class="essayer" id="try">
+  <p class="etiquette">Before you try the chat</p>
+  <ul>
+    <li><strong>Good at:</strong> chatting, simple explanations, rewording, translation, small bits of code, in English or French.</li>
+    <li><strong>Unreliable on:</strong> precise facts, figures, dates. Small models invent with a straight face, so check everything.</li>
+    <li><strong>Not possible here:</strong> files, web search, images, voice.</li>
+  </ul>
+  <p>Models: <code>auto</code> (recommended, the router chooses), <code>qwen3-0.6b</code> (very fast, very approximate), <code>qwen3-4b</code> (the best trade-off), <code>qwen3-4b-reflexion</code> (thinks for up to 512 tokens first: better at logic and arithmetic, but up to ~35 s slower).</p>
+  <p>The first word usually comes in under a second, then 15 to 17 tokens per second, slower when busy. An answer stops at 1,024 tokens (about 750 words). A conversation holds about 4,000 tokens in all, questions, history and answer included; past that, start a new one. If it's full, it asks you to try again in a minute. This is by design.</p>
+  <p>Your conversations are not saved: they disappear when you reload the page. Type nothing personal or confidential. Nothing is moderated, so the model can say silly things, or worse. Each suggestion on the chat's home screen exercises a different router tier.</p>
+</div>
+
+<aside class="essentiel" aria-label="The gist in one minute">
+  <p class="etiquette">The gist in one minute</p>
+  <ul>
+    <li>A real public chat on four small machines with no GPU, for about 12 euro cents an hour. The models are small and slow, deliberately.</li>
+    <li>Memory, more than compute, sets the speed: every token written means rereading the whole model. Hence quantized models, about 15 tokens per second, and a context window held to 4,096 tokens per conversation (<a href="#inference">ch. 5</a>).</li>
+    <li>Capacity runs out first. I doubled the main model on launch day, then measured: about ten people chatting at the same time get served with no errors. Past that, the service says "busy" right away (429, 503) instead of making people wait (<a href="#abuse">ch. 13</a>, <a href="#scale">18</a>).</li>
+    <li>An AI gateway in front of the models handles keys, quotas, the choice of model and effort, and fallbacks (<a href="#api">ch. 8</a>, <a href="#routing">9</a>).</li>
+    <li>Kubernetes is here because seven needs come together, and its cost is measured (<a href="#kubernetes">ch. 4</a>).</li>
+    <li>Security comes in tested layers. Two independent reviews still found real problems, one of them serious, and all of them are fixed (<a href="#security">ch. 12</a>).</li>
+    <li>I restarted the whole chat while a visitor was using it: 0 errors. A real version upgrade would be a harder test, and I explain what it would add (<a href="#reliability">ch. 15</a>).</li>
+    <li>What a company would add, and why: an anti-DDoS edge, Git-driven deployment, reliability objectives, a replicated database… (<a href="#scale">ch. 18</a>, <a href="#limits">20</a>).</li>
+  </ul>
+</aside>
+
+<div class="lecture">
+  <p><strong>How to read this.</strong> <em>In a hurry</em>: the box above, then the first paragraph of each chapter, which gives its conclusion. <em>New to this</em>: the "In plain words" boxes and the glossary below cover every notion. <em>Expert</em>: the decision tables, the measurements and the folded code excerpts have the exact detail.</p>
+  <details class="lexique"><summary>Short glossary: the 14 words to know</summary>
+    <dl>
+      <dt>Inference</dt><dd>Running an already-trained model to produce an answer (as opposed to training it).</dd>
+      <dt>Token</dt><dd>The piece of a word that a model reads and writes. In English, about 0.75 words per token (measured on this article with Qwen3's tokenizer).</dd>
+      <dt>Context window</dt><dd>Everything the model can "see" at once, in tokens (instructions, history, question and the answer being written); here, 4,096 tokens per conversation.</dd>
+      <dt>Quantization</dt><dd>Storing each model parameter in fewer bits (here about 5 or 8.5 on average, instead of 16): smaller, so faster, and slightly less precise.</dd>
+      <dt>TTFT</dt><dd>The delay before the first word of the answer (<em>time to first token</em>).</dd>
+      <dt>Container, pod</dt><dd>A container packages an application with everything it needs. A pod is the unit Kubernetes runs: one or a few containers.</dd>
+      <dt>Node, pool</dt><dd>A node is a machine in the cluster; a pool, a group of identical machines.</dd>
+      <dt>Namespace</dt><dd>A compartment of the cluster, with its own security and network rules.</dd>
+      <dt>Load balancer</dt><dd>The equipment that receives traffic on the public address and passes it to the cluster.</dd>
+      <dt>Gateway</dt><dd>The entry point that encrypts (HTTPS), routes each URL to the right application and enforces rules.</dd>
+      <dt>Quota, 429</dt><dd>A quota caps consumption. 429 is the HTTP answer "too many requests, try again later".</dd>
+      <dt>Stateless</dt><dd>An application that keeps nothing locally, so it can be replaced or multiplied without losing anything.</dd>
+      <dt>Embeddings</dt><dd>Lists of numbers (vectors) that represent the meaning of a text. Two similar texts give two nearby vectors.</dd>
+      <dt>RAG</dt><dd>Searching documents for the passages relevant to a question, then giving them to the model along with it.</dd>
+    </dl>
+  </details>
+</div>
+
+<nav class="sommaire" aria-label="Contents">
+  <details open>
+    <summary>Contents · about 35 minutes of reading</summary>
+    <ol>
+      <li><a href="#why">Why this lab, and what you will learn</a></li>
+      <li><a href="#architecture">The big picture, and why each building block</a></li>
+      <li><a href="#big-players">What the big players publish, and our miniature version</a></li>
+      <li><a href="#kubernetes">The foundation: why Kubernetes, and how</a></li>
+      <li><a href="#inference">Inference in five minutes</a></li>
+      <li><a href="#engine">The engine: llama.cpp in a pod</a></li>
+      <li><a href="#entry">The front door: gateway, HTTPS and routes</a></li>
+      <li><a href="#api">The API gateway: keys, quotas, fast refusal</a></li>
+      <li><a href="#routing">Routing and reasoning "effort"</a></li>
+      <li><a href="#chat">The chat: no sign-up, stateless, no downtime</a></li>
+      <li><a href="#rag">Searching your documents: embeddings and RAG</a></li>
+      <li><a href="#security">Security, layer by layer</a></li>
+      <li><a href="#abuse">Quotas and abuse: what protects the service</a></li>
+      <li><a href="#monitoring">Isolated, public monitoring</a></li>
+      <li><a href="#reliability">Zero-downtime updates, proven</a></li>
+      <li><a href="#cost">The cost, to the cent</a></li>
+      <li><a href="#lessons">Twelve real-world traps</a></li>
+      <li><a href="#scale">Scaling up, the way companies do it</a></li>
+      <li><a href="#reproduce">Reproduce it yourself</a></li>
+      <li><a href="#limits">The limits, honestly</a></li>
+    </ol>
+  </details>
+</nav>
+
+<section id="why">
+  <h2><span class="num">1</span>Why this lab, and what you will learn</h2>
+  <p class="retenir">Serving a model to the public is mostly about everything around the model, and all of it can be rebuilt on four small CPU machines, with a measurement behind each step.</p>
+  <p>When you ask an AI assistant something, you see a text box and an answer appearing word by word. You don't see what lets millions of people do the same thing at once without the bill exploding, data leaking or the service going down at every update.</p>
+  <p>I wanted to see that part. I had €300 of free Infomaniak credits, valid until 31 December 2026, and they don't give access to GPUs. So everything here runs on CPU, with small, slow models. That turned out to be a good teacher. On a small machine a design mistake shows up right away, as a first word that takes over a minute to arrive or accounts wiped by an update. Both happened to me, and both are in this article.</p>
+  <p>I held myself to four rules. Everything is code: the cluster, the pods, the network rules and the dashboard are written down, nothing is clicked by hand, so it can all be rebuilt. A guarantee without a test is only an intention, so every security or reliability control has a test that replays it (well over a hundred in total). Measure before believing: several things I was sure of turned out wrong once measured, and <a href="#lessons">chapter 17</a> lists them. And no tool just because everyone uses it. Each building block comes with the problem it solves, the alternative I turned down, what it costs, and what would change in a company (<a href="#architecture">chapter 2</a> and <a href="#scale">chapter 18</a>).</p>
+</section>
+
+<section id="architecture">
+  <h2><span class="num">2</span>The big picture, and why each building block</h2>
+  <p class="retenir">The lab is one front door, an API gateway in front of the models, a stateless chat and a separate monitoring stack. For each piece I wrote down why it's there and what it costs.</p>
+  <p>Here is the whole system. No need to memorize it, since every box gets its own chapter.</p>
+  <figure>{{schema:architecture}}<figcaption>The path of a question, from the browser to the model, and everything around it. The colored areas are Kubernetes <em>namespaces</em>, isolated from each other.</figcaption></figure>
+  <p>What each part does:</p>
+  <ul class="roles">
+    <li><strong>The load balancer</strong> (provided by Infomaniak): the only public address.</li>
+    <li><strong>The gateway (Envoy Gateway)</strong>: terminates HTTPS, sends each URL to the right application, refuses what should not be public, enforces limits.</li>
+    <li><strong>The "guest" service</strong>: on your first visit, it creates a throwaway account so that you land straight in the chat.</li>
+    <li><strong>Open WebUI</strong>: the chat interface, two stateless instances.</li>
+    <li><strong>LiteLLM</strong>: the API gateway, which handles keys, quotas and routing to the right model.</li>
+    <li><strong>llama.cpp</strong>: the engine running the models, here Qwen3-4B (two copies, one per machine), Qwen3-0.6B and an embedding model.</li>
+    <li><strong>PostgreSQL and Redis</strong>: memory (accounts, conversations, vectors) and coordination between instances.</li>
+    <li><strong>Prometheus, probes and Grafana</strong>: isolated monitoring, with a public, read-only front.</li>
+  </ul>
+  <h3>Why these building blocks, and not others</h3>
+  <p>Every block replaces something simpler, so it has to solve a real problem to earn its place, and it always costs something. Companies keep these trade-offs in <strong>Architecture Decision Records</strong> (ADRs), so that six months later someone can still tell why a choice was made and when to revisit it. These are the lab's:</p>
+  <div class="tableau"><table>
+    <thead><tr><th>Choice</th><th>Rejected alternative</th><th>The deciding argument</th><th>What we accept in return</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Managed Kubernetes</strong></td><td>A virtual machine with Docker Compose; self-installed Kubernetes</td><td>Seven needs combined, each one native in Kubernetes (<a href="#kubernetes">ch. 4</a>); the control plane is run by the provider</td><td>Complexity; 17 to 24% of node memory reserved for the system</td></tr>
+      <tr><td><strong>OpenTofu</strong></td><td>Terraform; clicking in the console</td><td>Infrastructure reviewed before it is applied; open-source license; natively encrypted state</td><td>A precious state file to protect</td></tr>
+      <tr><td><strong>No edge network</strong> (CDN, WAF, anti-DDoS)</td><td>Cloudflare or similar</td><td>No real domain name: the temporary address contains the cluster's IP, so any edge would be bypassed (<a href="#entry">ch. 7</a>)</td><td>No protection against a network flood attack</td></tr>
+      <tr><td><strong>Envoy Gateway</strong> (Gateway API)</td><td>Ingress NGINX</td><td>Ingress NGINX has been unmaintained since March 2026; Gateway API, the successor to the Ingress API, separates platform and application roles</td><td>A younger API; limits and circuit breakers rely on Envoy-specific extensions (<a href="#entry">ch. 7</a>)</td></tr>
+      <tr><td><strong>LiteLLM</strong></td><td>Plugging the chat straight into the models; home-grown code</td><td>Keys, quotas, routing, fallbacks and accounting in a single place (<a href="#api">ch. 8</a>)</td><td>A critical component, a single instance here; compromised twice in 2026, hence pinning and containment</td></tr>
+      <tr><td><strong>llama.cpp</strong></td><td>vLLM, SGLang</td><td>Built for CPUs and quantized models; a standard API, so it can be swapped out (<a href="#engine">ch. 6</a>)</td><td>With GPUs, we would pick vLLM or SGLang</td></tr>
+      <tr><td><strong>Quantized Qwen3</strong> (Q4_K_M, Q8_0)</td><td>Bigger models; 16-bit</td><td>Writing speed is bounded by memory, so a smaller file writes proportionally faster (<a href="#inference">ch. 5</a>); open weights, verifiable version</td><td>Weak models, a little precision lost</td></tr>
+      <tr><td><strong>Open WebUI</strong></td><td>A home-grown interface</td><td>A complete chat: multi-user, documents, filters, OpenAI-compatible API</td><td>Lots of features to close off for the public (<a href="#security">ch. 12</a>)</td></tr>
+      <tr><td><strong>PostgreSQL + pgvector</strong></td><td>A dedicated vector database (Qdrant, Milvus…)</td><td>A single database to secure and monitor, more than enough at this scale</td><td>At very large vector volumes, a dedicated database becomes worth discussing</td></tr>
+      <tr><td><strong>Redis</strong></td><td>A single chat instance</td><td>Required as soon as there are two instances: it relays messages between them (<a href="#chat">ch. 10</a>)</td><td>One more component (no persistence here)</td></tr>
+      <tr><td><strong>Prometheus + Grafana</strong></td><td>An external monitoring service</td><td>Open standards; monitoring isolated from the chat; no data leaves the cluster</td><td>No long-term storage, no on-call (<a href="#scale">ch. 18</a>)</td></tr>
+      <tr><td><strong>Scripts, followed by tests</strong></td><td>Git-driven deployment (Argo CD, Flux)</td><td>One operator and a one-month lifespan: proof matters more than tooling</td><td>In a company, Git-driven deployment is the norm (<a href="#scale">ch. 18</a>)</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="big-players">
+  <h2><span class="num">3</span>What the big players publish, and our miniature version</h2>
+  <p class="retenir">The big AI providers publish a lot about how they run their services, from quotas to status pages. The lab copies those published principles at small scale and makes no claim about what goes on inside their walls.</p>
+  <p>I don't know what OpenAI, Anthropic or Google do internally, and I won't pretend to. They do publish plenty, though: API documentation, status pages, safety frameworks. Read side by side, those documents share a set of principles, and the lab has a small version of each:</p>
+  <div class="tableau"><table>
+    <thead><tr><th>Principle (published)</th><th>At the big players</th><th>In the micro-lab</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Keys and quotas</strong> per client: requests and tokens per minute, 429 refusals with "retry after…"</td><td><a href="https://platform.claude.com/docs/en/api/rate-limits" target="_blank" rel="noopener noreferrer">Anthropic</a>, <a href="https://developers.openai.com/api/docs/guides/rate-limits" target="_blank" rel="noopener noreferrer">OpenAI</a>, <a href="https://aistudio.google.com/docs/rate-limits" target="_blank" rel="noopener noreferrer">Google</a></td><td>LiteLLM virtual keys, per-key limits, 429 + <code>retry-after</code> (<a href="#api">ch. 8</a>)</td></tr>
+      <tr><td><strong>Refuse fast rather than queue</strong> when saturated ("load shedding")</td><td>Google's SRE book, <a href="https://sre.google/sre-book/handling-overload/" target="_blank" rel="noopener noreferrer">Handling Overload</a></td><td>Circuit breakers and limits at the gateway, bounded concurrent requests (<a href="#abuse">ch. 13</a>)</td></tr>
+      <tr><td><strong>Several models, from fastest to most capable</strong>, chosen per task</td><td>The small-to-large model ranges of all three</td><td>A router that picks the model <em>and</em> the reasoning effort (<a href="#routing">ch. 9</a>)</td></tr>
+      <tr><td><strong>Pinned versions</strong>, announced, retired with notice</td><td>Deprecation policies: <a href="https://platform.claude.com/docs/en/about-claude/model-deprecations" target="_blank" rel="noopener noreferrer">Anthropic</a>, <a href="https://developers.openai.com/api/docs/deprecations" target="_blank" rel="noopener noreferrer">OpenAI</a></td><td>Models downloaded at an exact revision and verified by hash, stable aliases (<a href="#engine">ch. 6</a>)</td></tr>
+      <tr><td><strong>A public status page</strong></td><td><a href="https://status.claude.com/" target="_blank" rel="noopener noreferrer">status.claude.com</a>, <a href="https://status.openai.com/" target="_blank" rel="noopener noreferrer">status.openai.com</a></td><td><a href="/status/">/status/</a>: public, read-only Grafana, isolated from the chat (<a href="#monitoring">ch. 14</a>)</td></tr>
+      <tr><td><strong>Security designed for LLMs</strong>: unbounded consumption, injection, supply chain…</td><td><a href="https://genai.owasp.org/llm-top-10/" target="_blank" rel="noopener noreferrer">OWASP Top 10 for LLMs</a>, <a href="https://saif.google/" target="_blank" rel="noopener noreferrer">Google SAIF</a></td><td>Defense in depth, response caps, pinned images, two independent reviews (<a href="#security">ch. 12</a>)</td></tr>
+      <tr><td><strong>Evaluate before deploying</strong></td><td><a href="https://www.anthropic.com/responsible-scaling-policy" target="_blank" rel="noopener noreferrer">Responsible Scaling Policy</a>, <a href="https://openai.com/index/updating-our-preparedness-framework/" target="_blank" rel="noopener noreferrer">Preparedness Framework</a>, <a href="https://deepmind.google/blog/strengthening-our-frontier-safety-framework/" target="_blank" rel="noopener noreferrer">Frontier Safety Framework</a></td><td>Much more modestly: no change counts as done until the functional tests pass (there is no quality evaluation, <a href="#limits">ch. 20</a>)</td></tr>
+      <tr><td><strong>Tell people they are talking to an AI</strong></td><td>A transparency requirement for chatbots in Europe (<a href="https://artificialintelligenceact.eu/article/50/" target="_blank" rel="noopener noreferrer">Article 50 of the AI Act</a>)</td><td>A banner that is always visible in the chat</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">This table summarizes public pages read in December 2026. For exact figures (quotas, notice periods), trust the pages themselves: they change often.</p>
+</section>
+
+<section id="kubernetes">
+  <h2><span class="num">4</span>The foundation: why Kubernetes, and how</h2>
+  <p class="retenir">For one model and one user, Kubernetes would be overkill. This project has seven needs at once, from updates without downtime to enforced security, and Kubernetes covers them all for 17 to 24% of each node's memory.</p>
+  <h3>Why Kubernetes at all?</h3>
+  <p>The honest objection first. To run one model for one person, Kubernetes is too much: a virtual machine, Docker Compose and an HTTPS proxy would do it more simply and for less. So I started from the needs and asked what would cover them at the lowest total cost. There are seven. Without Kubernetes, each one turns into a script or tool you write, test and maintain yourself:</p>
+  <div class="tableau"><table>
+    <thead><tr><th>Need</th><th>On a VM with Docker Compose</th><th>With Kubernetes</th><th>In the lab</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Update without downtime</strong></td><td>To be scripted: start the new version alongside, wait for it to answer, switch the proxy, stop the old one</td><td>Built in: rolling updates, driven by readiness probes</td><td>0 errors during a full restart of the chat (<a href="#reliability">ch. 15</a>)</td></tr>
+      <tr><td><strong>Survive losing a machine</strong></td><td>Compose restarts a container, not a machine: if the VM goes down, everything goes down</td><td>Pods from a lost node are recreated on another one</td><td>The chat runs as two instances, preferably on two nodes (<a href="#limits">ch. 20</a>)</td></tr>
+      <tr><td><strong>Keep the model from starving the platform</strong></td><td>One VM per role, each to install and update</td><td>Machine pools, CPU and memory reservations declared for every pod, per-namespace quotas</td><td>The 4B has its own nodes, one copy per machine; each namespace has a quota</td></tr>
+      <tr><td><strong>Segment the network</strong></td><td>A hand-written firewall per machine</td><td>Declared network rules (NetworkPolicy), versioned with everything else</td><td>17 + 15 network checks (<a href="#security">ch. 12</a>)</td></tr>
+      <tr><td><strong>Enforce a security baseline</strong></td><td>Review every Compose file</td><td>Pod Security "restricted": a non-compliant pod is refused at the door, whoever submits it</td><td>Refusal observed, with the rule it breaks</td></tr>
+      <tr><td><strong>Stay in the desired state</strong></td><td>A manual change stays, and nobody sees it</td><td>Reconciliation loops keep bringing the actual state back to the declared one</td><td>The same idea, reused for the chat (<a href="#chat">ch. 10</a>)</td></tr>
+      <tr><td><strong>Grow without changing architecture</strong></td><td>Moving to several VMs means redoing everything: load balancing, service discovery, deployment</td><td>The same manifest goes from 1 to N instances, a pool from 1 to N machines</td><td>Done on launch day: I asked for a second copy of the 4B, and the cluster added the machine on its own (<a href="#cost">ch. 16</a>, <a href="#scale">18</a>)</td></tr>
+    </tbody>
+  </table></div>
+  <p>Any one of these needs can be met without Kubernetes. What tips the balance is having all seven: seven home-made tools to make work together, document and hand over, against one standard system that a lot of engineers already know and that most providers sell as a managed service. In a company that last point counts. The core manifests would run at Infomaniak, at another provider or in your own data center, give or take a few gateway extensions (<a href="#entry">ch. 7</a>), so you depend less on any single provider.</p>
+  <p>Why <strong>managed</strong> Kubernetes? Running the control plane yourself (the API servers, the etcd database, their upgrades and backups) is a job in itself, and visitors would never see the difference. I delegate it, the way you delegate electricity.</p>
+  <h3>What Kubernetes costs, measured</h3>
+  <p>Memory comes first. On every node a share is set aside for the operating system, the Kubernetes components (kubelet, container runtime) and a safety margin against running out of memory, and applications can't touch it. I measured <strong>24%</strong> of an 8 GB node (5.5 GiB usable out of 7.25) and 17% of a 16 GB node. Cluster agents (networking, DNS) then run as pods, on what's left. A plain VM also needs memory for its system, but less, and on small machines the gap shows.</p>
+  <p>Then there's complexity. The lab has nearly 80 Kubernetes objects described in YAML (deployments, services, network rules, routes…). Each one is simple; the whole needs organizing and testing. You also have to know how to read a failing pod, a network rule or a probe, which in a company is often what a platform team does for everyone else. And you depend on the control plane. Here it is free but shared, with no availability guarantee. When it became unreachable for about ten seconds, the site kept answering anyway, since visitor traffic doesn't go through it (<a href="#reliability">ch. 15</a>).</p>
+  <div class="encart clair"><p class="etiquette">When not to use Kubernetes</p><p>One service, one team, no availability requirement: a VM with Docker Compose is enough. Nobody to run a platform: a managed service (a turnkey inference endpoint, "serverless" containers) is the saner choice. Kubernetes pays off once you have several services and teams, availability and security requirements, and growth to plan for. A public AI service usually checks those boxes, and that's the situation this lab imitates.</p></div>
+  <figure>{{schema:cluster}}<figcaption>The cluster: a control plane managed by the provider, and two groups of machines ("pools") with separate roles.</figcaption></figure>
+  <h3>Two pools, two jobs</h3>
+  <ul>
+    <li>The "system" pool (2 machines with 4 vCPUs and 8 GB) hosts the platform: gateway, chat, API, databases, monitoring, plus the small 0.6-billion-parameter model, which fits in the spare room.</li>
+    <li>The "inference" pool is reserved for the main model. It's declared as 1 to 2 machines with 4 vCPUs and 16 GB, and it has had 2 since launch, one per copy of the 4B.</li>
+  </ul>
+  <p>Why separate them? A model that computes takes all the CPU you leave it, and the platform next to it would slow down. Each pool also grows with its own constraint: inference with demand, the platform with the number of services. At larger scale, the same split is what lets you pick one machine type per job, GPUs for inference and ordinary machines for the rest.</p>
+  <p>Each pod declares where it wants to go, using a label set on the nodes (<code>nodeSelector</code>). It's simple and readable, and the model can't land next to the database by accident. The 4B's copies get one more rule, anti-affinity: never two on the same machine, since each one needs a whole processor.</p>
+  <h3>The cluster itself, in OpenTofu</h3>
+  <p>The cluster and its pools are described with <strong>OpenTofu</strong>, using the Infomaniak provider. Why code rather than clicks in the console? Because every change can be reviewed before it's applied (OpenTofu shows its plan, then waits), and it's reproducible and traceable. Why OpenTofu rather than Terraform, which it comes from? It stayed under an open-source license when Terraform changed its own in 2023, and it can encrypt its state with no extra tool. That matters, since the state holds sensitive data.</p>
+  <p>Two safeguards are written in plain sight: a capacity ceiling (the plan is refused beyond 20 vCPUs, 64 GB or 10 nodes) and a switch that turns all nodes off with a single variable.</p>
+  <details class="code"><summary>See the OpenTofu excerpt (pools and safeguard)</summary>
+<pre><code>locals {
+  active_pools = var.nodes_on ? var.pools : {}      # the switch: nodes_on = false → no nodes at all
+}
+
+resource "infomaniak_kaas" "cluster" {
+  # …
+  lifecycle {                                        # the plan is REFUSED if maximum capacity exceeds the quota
+    precondition {
+      condition     = local.max_vcpu &lt;= var.quota_vcpu          # 20 vCPUs
+      error_message = "Pools need ${local.max_vcpu} vCPUs: the quota is ${var.quota_vcpu}."
+    }
+    # … same for memory (64 GB) and node count (10)
+  }
+}
+
+resource "infomaniak_kaas_instance_pool" "pool" {
+  for_each      = local.active_pools
+  kaas_id       = infomaniak_kaas.cluster.id
+  name          = each.key                           # "system" or "inference"
+  flavor_name   = each.value.flavor                  # e.g. a4-ram16-disk50-perf1
+  min_instances = each.value.min
+  max_instances = each.value.max
+  labels = { (var.label_key) = each.key }            # custom.kaas.infomaniak.cloud/workload = inference
+}</code></pre></details>
+  <h3>Namespaces, each with a security rule and a quota</h3>
+  <p>Each family of applications lives in its own <strong>namespace</strong>: <code>edge</code> (the entrance), <code>llm</code> (models, API, chat), <code>monitoring</code>, <code>site</code> (this article). On each of them Kubernetes enforces the "restricted" Pod Security level, so a pod asking to run as root, keep privileges or mount the node's disk is refused on creation, whoever submits it. (The two controllers installed with Helm, Envoy Gateway and cert-manager, live in their own namespaces at the looser "baseline" level.)</p>
+  <p>The three namespaces that belong to me (<code>llm</code>, <code>monitoring</code>, <code>site</code>) also have a quota (ResourceQuota). It caps what each component can reserve, so none of them can grab all the cluster's memory. It also sets the number of load balancers and volumes there to 0: both are billed by the hour, so not even a mistake of mine can create one in those namespaces anymore.</p>
+  <div class="encart mesure"><p class="etiquette">Measured</p><p>Creating the cluster takes a few minutes. A non-compliant pod, submitted in dry-run mode (<code>--dry-run=server</code>), comes back refused with the exact rule it breaks. All our application images pass the check, including those that run as root by default (llama.cpp, Open WebUI), because I force an ordinary user and a read-only file system on them.</p></div>
+</section>
+
+<section id="inference">
+  <h2><span class="num">5</span>Inference in five minutes</h2>
+  <p class="retenir">Writing an answer is limited by how fast memory can be read, so speed multiplied by model size stays roughly constant. Quantized models, being smaller, are therefore also faster. Memory and reading time also limit how much the model can keep in mind: 4,096 tokens per conversation here.</p>
+  <p>A language model doesn't read words but <strong>tokens</strong>, pieces of words. Measured on the text of this article with Qwen3's tokenizer, English gets about 0.75 words per token, and French only 0.62, so it needs more tokens for the same text. Answering happens in two very different phases:</p>
+  <figure>{{schema:prefill}}<figcaption>Reading the question (prefill) happens in one block; writing the answer (decode) happens one token at a time.</figcaption></figure>
+  <ol>
+    <li>Reading (prefill). The model swallows the whole question at once. It's pure computation, and the longer the question, the longer the wait before the first word (the <strong>TTFT</strong>, <em>time to first token</em>).</li>
+    <li>Writing (decode). It produces a token, appends it, produces the next… and for each token it rereads all its parameters from memory. So what limits it is memory speed, far more than compute power.</li>
+  </ol>
+  <p>To avoid recomputing everything at each token, the model keeps a summary of what it has already read, the <strong>KV cache</strong>. To serve several people at once, the engine splits that cache into slots: here four conversations at a time on each copy of the 4B, and two on the 0.6B. This is "continuous batching", on a very small scale.</p>
+  <h3>The context window, worked out</h3>
+  <p>The context window is everything the model can "see" at once, counted in tokens: the instructions, the whole conversation history, your question, and even the answer it's in the middle of writing. Anything beyond it doesn't exist as far as the model is concerned. According to its model card, Qwen3-4B handles 32,768 tokens natively (131,072 with an extension technique called YaRN), and the file I load declares 40,960 positions. The lab gives each conversation 4,096: every copy of the 4B has 16,384 tokens, shared among its four slots. That's roughly 3,000 words of English per conversation (0.75 words per token), or 2,500 in French (0.62), and an answer takes at most 1,024 tokens of it.</p>
+  <p>Why so little, when the model accepts eight times more? Time for the arithmetic. For every token kept in context, the model stores a key and a value in each of its layers: that's the KV cache. Qwen3-4B has 36 layers and 8 key-value heads of 128 dimensions, stored in 16 bits, which is 2 bytes. One token therefore costs 2 × 36 × 8 × 128 × 2 bytes, or <strong>144 KiB</strong>. A full conversation (4,096 tokens) takes 576 MiB, and the 16,384 tokens of one copy take 2.25 GiB. The model actually has 32 attention heads, but they share those 8 key-value heads (this is called grouped-query attention). Without that trick the cache would be 4 times heavier, 576 KiB per token.</p>
+  <p>With 32,768 tokens per conversation, memory wouldn't keep up: 4 conversations × 32,768 tokens × 144 KiB comes to 18 GiB, more than all the memory of one machine (12.5 GiB usable). But the real wall is time. Before writing its first word, the model has to read everything it's sent, and that reading slows down as the context grows. I measured it on an otherwise idle copy.</p>
+  <div class="tableau"><table>
+    <thead><tr><th>Context to read</th><th>500 tokens</th><th>1,000 tokens</th><th>2,000 tokens</th><th>3,800 tokens</th></tr></thead>
+    <tbody>
+      <tr><td>Reading time</td><td>11 s</td><td>22 s</td><td>49 s</td><td>116 s</td></tr>
+    </tbody>
+  </table></div>
+  <p>Reading goes from 47 tokens per second for 500 tokens to 40 for 2,000, then 33 for 3,800. At that pace, 32,768 tokens would take more than a quarter of an hour before the first word. What saves normal use is that the server reuses what it has already read of a conversation as long as that conversation stays in the same slot, so each new message only costs reading that message. When lots of people share the slots, though, a conversation can lose its place, and then everything has to be read again.</p>
+  <p>Past 4,096 tokens the request is refused (context exceeded), and you have to start a new conversation, as the <a href="#try">quick guide</a> says. Open WebUI sends the whole history with every message, which is why a long conversation gets slower and eventually hits the wall.</p>
+  <p>It all comes down to one trade-off. For the same memory, more slots means more people served, and less context for each of them. The big players face the same trade-off on GPUs, pushed much further out by far faster memory, by a cache of conversation beginnings already read (<em>prefix caching</em>), and by fine-grained management of that cache, such as PagedAttention in vLLM.</p>
+  <h3>The law I measured: speed × size ≈ constant</h3>
+  <p>If writing is limited by memory, a model half the size should write twice as fast. I checked it with two models on the same machine:</p>
+  <figure>{{schema:bande-passante}}<figcaption>Two models, two speeds, one product: the effective memory bandwidth of the processor.</figcaption></figure>
+  <div class="tableau"><table>
+    <thead><tr><th>Measured on 3 cores</th><th>Qwen3-4B, Q4_K_M ≈ 4.9 bits (2.50 GB)</th><th>Qwen3-1.7B, Q8_0 ≈ 8.5 bits (1.83 GB)</th></tr></thead>
+    <tbody>
+      <tr><td>Writing speed</td><td>14.7 to 15.7 tokens/s</td><td>19.8 to 21.2 tokens/s</td></tr>
+      <tr><td>First word (TTFT)</td><td>0.65 to 0.79 s</td><td>0.35 to 0.49 s</td></tr>
+      <tr><td><strong>Speed × size</strong> (middle of the range)</td><td><strong>15.2 × 2.50 ≈ 38.0 GB/s</strong></td><td><strong>20.5 × 1.83 ≈ 37.5 GB/s</strong></td></tr>
+    </tbody>
+  </table></div>
+  <div class="encart clair"><p class="etiquette">In plain words</p><p>The two products match: the processor rereads about 38 GB per second, and that's its ceiling. The big players' GPUs obey the same law, with memory tens of times faster. Hence <strong>quantization</strong>. In the Q4_K_M format, each parameter takes about 4.9 bits on average, so the 4B, with its roughly 4 billion parameters, weighs 2.50 GB instead of about 8 GB in 16-bit. A little more than three times smaller, then, and roughly that much faster, for a small loss of precision.</p></div>
+</section>
+
+<section id="engine">
+  <h2><span class="num">6</span>The engine: llama.cpp in a pod</h2>
+  <p class="retenir">llama.cpp runs the models because it is built for CPUs and quantized files. It speaks the standard API, so swapping it for vLLM on GPUs wouldn't touch anything else.</p>
+  <p>Why llama.cpp rather than <strong>vLLM</strong> or <strong>SGLang</strong>? Those two are the reference engines on GPUs, and with accelerator cards I'd pick one of them. On a CPU, llama.cpp is optimized for the hardware and reads quantized models in the GGUF format, which is where the speed comes from (<a href="#inference">ch. 5</a>). It also has what a production service needs: several conversations in parallel, metrics for monitoring, a reasoning budget. And it speaks the same API as the other engines (OpenAI's, now a de facto standard), so changing engines would touch neither the gateway nor the chat. The choice can be undone, which is what makes it a reasonable one.</p>
+  <p>In Kubernetes, a model is a pod that starts in three steps:</p>
+  <ol>
+    <li>Download and verify. An init container downloads the model file at an exact revision of the Hugging Face repository, then checks its sha256 fingerprint. A tampered file or a different version, and the server never starts.</li>
+    <li>Load. The server loads the model into memory; a <em>startup probe</em> gives it up to five minutes.</li>
+    <li>Serve. As soon as <code>/health</code> answers, the <em>readiness probe</em> declares it ready and traffic arrives. A deliberately tolerant <em>liveness probe</em> restarts it if it hangs, because a model busy computing is not a dead model.</li>
+  </ol>
+  <div class="encart mesure"><p class="etiquette">Measured</p><p>From pod scheduled to pod ready: <strong>70 s</strong> for the 4B (33 s to download and verify 2.5 GB, 15 s to load) and 35 s for the 1.7B.</p></div>
+  <h3>The settings that matter</h3>
+  <ul>
+    <li>Three reserved cores and no CPU limit, because a limit would cause stalls (<em>throttling</em>) that ruin latency.</li>
+    <li>Four conversations in parallel on each copy of the 4B, sharing 16,384 tokens of context, so 4,096 each (<a href="#inference">ch. 5</a>). Two copies, one per machine.</li>
+    <li>Reasoning turned off on the server. Qwen3 models can think before answering, which helps but costs a lot on CPU, so it's off by default and only the gateway switches it on, for the models that need it (<a href="#routing">ch. 9</a>).</li>
+    <li>No embedded web UI, and metrics enabled for monitoring.</li>
+    <li>Memory sized from measurements: the conversation cache and buffers actually used, plus the model file, plus some headroom. One copy of the 4B uses 6.9 GB; I reserve 9 GiB for it, with a 10 GiB limit. <a href="#lessons">Chapter 17</a> tells what happened when I got that wrong.</li>
+  </ul>
+  <details class="code"><summary>See the essentials of the model manifest</summary>
+<pre><code>replicas: 2                                        # two copies of the 4B…
+affinity: { podAntiAffinity: { requiredDuringScheduling…: [ { topologyKey: kubernetes.io/hostname } ] } }   # … never on the same machine
+initContainers:
+  - name: download-model
+    image: curlimages/curl@sha256:935d…   # even the download tool is pinned
+    command: [sh, -c, 'curl -fsSL -o /models/model.gguf "$MODEL_URL"
+                       &amp;&amp; echo "$MODEL_SHA256  /models/model.gguf" | sha256sum -c -']
+containers:
+  - name: llama
+    image: ghcr.io/ggml-org/llama.cpp@sha256:ce38…
+    args: [--model, /models/model.gguf, --ctx-size, "16384", --parallel, "4",
+           --threads, "3", --reasoning, "off", --reasoning-budget, "0",
+           --metrics, --no-webui, --load-mode, none]   # loaded into memory, not read from disk
+    securityContext: { runAsNonRoot: true, readOnlyRootFilesystem: true,
+                       allowPrivilegeEscalation: false, capabilities: { drop: [ALL] } }
+    resources: { requests: { cpu: "3", memory: 9Gi }, limits: { memory: 10Gi } }   # measured: 6.9 GB
+    startupProbe:   { httpGet: { path: /health, port: 8080 }, failureThreshold: 60 }
+    readinessProbe: { httpGet: { path: /health, port: 8080 } }</code></pre></details>
+</section>
+
+<section id="entry">
+  <h2><span class="num">7</span>The front door: gateway, HTTPS and routes</h2>
+  <p class="retenir">The whole platform sits behind one public address and one gateway, Envoy, which encrypts, routes and refuses. A company would put an edge network in front of that. The lab doesn't have one, and its own address explains why.</p>
+  <p>Everything shares <strong>one public address</strong>, so a single load balancer, billed by the hour (about €18 a month). One load balancer per application would multiply that cost, along with the certificates to manage. Behind it, <strong>Envoy Gateway</strong> implements the Kubernetes <em>Gateway API</em>: a gateway (the infrastructure, set up once) and routes, which each application declares in its own namespace.</p>
+  <p>Why Gateway API and not the classic Ingress? Partly timing. Ingress NGINX, one of the most widely used Ingress controllers, <a href="https://kubernetes.io/blog/2025/11/11/ingress-nginx-retirement/" target="_blank" rel="noopener noreferrer">has been unmaintained since March 2026</a>: no new releases, no security fixes. The Kubernetes project asks its users to migrate, either to Gateway API or to another Ingress controller. The Ingress API itself is still available, and Gateway API is its successor. I also like the way Gateway API splits roles. The platform team owns the gateway (address, certificates, ports), and each application team declares its routes in its own namespace without touching anyone else's. That's how a multi-team company divides the work, and how the lab is divided: <code>edge</code> on one side, <code>llm</code>, <code>monitoring</code> and <code>site</code> on the other.</p>
+  <p>One caveat, which the first version of this article glossed over. The rate limits, circuit breakers and direct refusals I use are typed objects, checked when they're written, which beats free-text annotations that a typo silently turns into no-ops. But they are extensions specific to Envoy Gateway (<code>BackendTrafficPolicy</code>, <code>HTTPRouteFilter</code>), not standard Gateway API. The core (<code>Gateway</code>, <code>HTTPRoute</code>) would move to another controller as is; those extensions would have to be rewritten.</p>
+  <ul>
+    <li><code>/</code> → the chat · <code>/v1/…</code> → the API · <code>/status/</code> → monitoring · <code>/article/</code> → this page.</li>
+    <li>HTTPS is automatic: cert-manager obtains and renews the certificate from Let's Encrypt. I test with a staging certificate first, then switch to the real one.</li>
+    <li>Only what is routed exists. LiteLLM's admin UI, Prometheus and the databases have no route at all, and the gateway itself refuses some Open WebUI paths the public doesn't need, so those requests never reach the application.</li>
+    <li>Everywhere: HSTS, an http → https redirect, protection against being framed (clickjacking).</li>
+  </ul>
+  <div class="encart piege"><p class="etiquette">Trap I hit</p><p>I wanted per-visitor rate limits. Then I measured what the gateway actually sees: never the visitor's address, only the load balancer's (a private 172.21… address). A per-address limit would have lumped every visitor together, and a single abuser would have locked everyone out. So the limits are global, and the real fix (the <em>PROXY protocol</em>, which passes on the original address) is on the to-do list.</p></div>
+  <h3>And in front of the gateway? CDN, WAF and anti-DDoS</h3>
+  <p>In a company, a public service is almost never exposed straight to the Internet. It sits behind an <strong>edge network</strong> such as Cloudflare, Akamai, Fastly, or its cloud's own offering (AWS CloudFront and Shield, Google Cloud Armor…). Visitors talk to that network, which relays to the cluster. It does three jobs:</p>
+  <ul>
+    <li>It absorbs flood attacks (DDoS). A volumetric attack fills the network pipe before it even reaches the gateway, and no Kubernetes rule can do anything about that. Only a network much bigger than the attack, spread around the world, can soak it up.</li>
+    <li>It filters (WAF, <em>Web Application Firewall</em>): known attack signatures, bots, and per-visitor rate limits, since the edge sees the real address and passes it to the cluster in a header. That would solve the trap above.</li>
+    <li>It brings content closer (CDN). Static pages like this one are copied to points of presence near readers, which is faster for them and takes load off the cluster.</li>
+  </ul>
+  <p>It comes with trade-offs. The edge decrypts all traffic, so it sees the conversations go by, a privacy and compliance question to settle by contract. It becomes a single point of failure shared by thousands of sites: on 18 November 2025, a simple permissions change in one of Cloudflare's databases, with no attack involved, made its core services return errors for about three hours (<a href="https://blog.cloudflare.com/18-november-2025-outage/" target="_blank" rel="noopener noreferrer">Cloudflare's report</a>). And you have to lock down the origin. If the cluster stays directly reachable, an attacker simply goes around the edge, so the cluster must only accept traffic coming from it (an address allow-list, a client certificate, or a tunnel opened from the cluster to the edge).</p>
+  <div class="encart clair"><p class="etiquette">Why the lab has none</p><p>Its temporary address contains… its IP address (<code>83-228-234-70.sslip.io</code>). Anyone could bypass an edge network in a second. It would take a real domain name and a locked-down origin. For a one-month demo I accept the risk: a volumetric attack would make the service unreachable while it lasted, without giving access to any data.</p></div>
+</section>
+
+<section id="api">
+  <h2><span class="num">8</span>The API gateway: keys, quotas, fast refusal</h2>
+  <p class="retenir">No application talks to the models directly. LiteLLM stands in between with the keys, quotas, routing and fallbacks, and a request over quota gets an immediate 429.</p>
+  <p>The model servers have no key, and they're only reachable from inside the cluster. In front of them, <strong>LiteLLM</strong> acts as the API gateway: a single OpenAI-compatible address, with what you'd expect from a provider.</p>
+  <ul>
+    <li>Virtual keys, one per application or person, revocable instantly. The chat has its own key, limited to the conversation models, and document search has another one that only sees the embedding model (least privilege).</li>
+    <li>Per-key quotas: requests per minute, tokens per minute, concurrent requests.</li>
+    <li>Fast refusal. Above the quota, the answer is an immediate 429 with a <code>retry-after</code> header. The chat's key allows 10 concurrent requests (and 240 a minute), as many as there are slots: two copies of the 4B with 4 each, plus 2 on the 0.6B. In normal times no request sits in a hidden queue, and the eleventh gets a 429 straight away. That wasn't the case before launch, and <a href="#scale">chapter 18</a> shows what the old queue cost.</li>
+    <li>A usage history, in PostgreSQL.</li>
+  </ul>
+  <p>Why a gateway, rather than plugging the chat straight into the models? Without one, every application has to handle its own keys, quotas, fallbacks and accounting, and know the address of every model. With one there's a single door, and you change model, engine or even provider by editing a configuration file, without touching the applications. Companies call this pattern an <strong>AI gateway</strong>. It's where each team gets a budget, where you audit who consumes what, and where you overflow to an external API when internal capacity runs out. It costs one more critical component, a single instance here (<a href="#limits">ch. 20</a>), and one more dependency to watch (<a href="#security">ch. 12</a>).</p>
+  <div class="encart mesure"><p class="etiquette">Measured</p><p>A key limited to 6 requests per minute gave <code>[200, 200, 200, 200, 429]</code>, then the <code>retry-after</code> and <code>x-ratelimit-*</code> headers. Only four went through because my previous tests had already used two requests in that same minute. A deleted key is refused (401) on the very next request.</p></div>
+  <p>LiteLLM also publishes metrics for monitoring, but by default they include the client's IP address, e-mail, browser and key fingerprint. My monitoring is public, so I set an allow-list at the source, with only six metrics and no personal data. Prometheus adds a second lock and drops any series carrying a personal label.</p>
+</section>
+
+<section id="routing">
+  <h2><span class="num">9</span>Routing and reasoning "effort"</h2>
+  <p class="retenir">With the <code>auto</code> model, a router picks both the model and the reasoning effort for each message. On an open model, effort is a budget of reasoning tokens, and the gateway caps it: no client parameter can switch reasoning on or raise the budget.</p>
+  <p>Should "Hello!" go to the same model as "Prove that √2 is irrational"? The big players offer ranges of models, from fastest to most capable. The lab has two: <strong>Qwen3-0.6B</strong> (fast, unreliable) and <strong>Qwen3-4B</strong> (slower, more accurate). Pick the <code>auto</code> model and a <strong>router</strong> decides for you.</p>
+  <figure>{{schema:routeur}}<figcaption>The complexity router: local rules (under a millisecond, no model call) give a score, the score gives a tier, the tier gives a model and an effort.</figcaption></figure>
+  <p>This is how it behaves, measured live on 2 December. Any message shorter than about 6 tokens goes to the small model, whatever it says: "Hello!" or "Thanks", but also a question as short as "Capital of Japan?". Every translation request goes there too. Everyday and technical questions ("What is the capital of France?", "How does photosynthesis work?") go to the 4B without reasoning. Code gets the 4B with 192 reasoning tokens. An explicit request to reason ("step by step", "think through", "analyze"…, and their French equivalents) gets the 4B with 512.</p>
+  <h3>"Effort" on an open model? It's a budget</h3>
+  <p>Some providers let you set a reasoning "effort". Open models have no such knob, but Qwen3 can think before answering, and llama.cpp accepts a reasoning token budget. So effort, here, is that budget: 0, 192 or 512 tokens.</p>
+  <div class="encart mesure"><p class="etiquette">Measured</p><p>"What is 17 × 23?" on the same 4B: 13 tokens in 1.2 s without reasoning, 528 tokens in 36 s with it. Reasoning used <strong>41 times more tokens</strong> to reach the same answer (391). On a CPU, you feel every one of them.</p></div>
+  <p>I tuned the router thresholds on measurements. On twelve typical questions the scores fell into clear groups: greetings at −0.15, neutral questions at 0, technical questions between 0.10 and 0.125, code at 0.30. The default keyword lists were English only, so I added French ones.</p>
+  <div class="encart piege"><p class="etiquette">Three things the router got wrong</p>
+    <ul>
+      <li>The small model answered "<em>The capital of France is Nancy</em>". Routing by complexity isn't routing by risk: a short factual question is anything but simple for a 0.6-billion-parameter model. I tightened the rules so that factual questions go to the 4B, but a very short one like "Capital of Japan?" can still land on the small model. I accept that trade-off, knowing it's exactly the Nancy risk.</li>
+      <li>"<em>Bonjour, résume-moi PostgreSQL</em>" (Hello, summarize PostgreSQL) went to the small model because of the word "bonjour". A real visitor reported it. A greeting no longer counts; length does.</li>
+      <li>A client could force reasoning by adding one parameter to its request, which meant 30 times more compute. The gateway now sets effort model by model and drops any effort parameter a client sends; a test checks it (13 tokens, not 400). You can still pick <code>qwen3-4b-reflexion</code> from the list yourself. What's locked is its budget (512 tokens at most, with no way to raise it), and no parameter can switch reasoning on for the other models.</li>
+    </ul></div>
+  <p>Last, automatic fallbacks. If the 4B is unavailable (both copies down, say), the 0.6B answers instead. The answer is worse, but it's an answer, which is what <em>graceful degradation</em> means.</p>
+</section>
+
+<section id="chat">
+  <h2><span class="num">10</span>The chat: no sign-up, stateless, no downtime</h2>
+  <p class="retenir">Visitors land straight in a conversation with a throwaway account. Their data lives in PostgreSQL and Redis rather than in the chat pods, which is what lets those pods be replaced without losing anything.</p>
+  <h3>Landing straight in the chat</h3>
+  <p>As on ChatGPT or Claude, I wanted visitors to land in the conversation with no form to fill in. A small "guest" service takes care of it.</p>
+  <figure>{{schema:invite}}<figcaption>The first visit creates a throwaway account and opens the session; later visits go straight to the chat.</figcaption></figure>
+  <ul>
+    <li>Each visitor has their own account, but their conversations are not saved: they live in the browser and vanish on reload. At first they were stored, and the operator with access to the database (me) could have read them. I changed that during my second pass on abuse (<a href="#abuse">ch. 13</a>), for two reasons: what isn't stored can't leak, and can't fill up the database. The price is that there is no history.</li>
+    <li>Direct sign-up and password login are closed to the public. Only this service creates accounts, so only its limit matters (see <a href="#abuse">ch. 13</a>).</li>
+    <li>Accounts inactive for 36 hours are purged automatically.</li>
+  </ul>
+  <h3>Stateless: the prerequisite for zero-downtime updates</h3>
+  <p>At first, the chat kept its data inside its own pod. Every update wiped accounts and conversations, and cut the service for a minute or two. The fix is a basic production principle: move state out of the applications.</p>
+  <ul>
+    <li><strong>PostgreSQL</strong> stores accounts and conversations, as well as document vectors (pgvector extension). One database rather than a separate vector database means a single system to secure and monitor, which is plenty at this scale.</li>
+    <li><strong>Redis</strong> coordinates the instances: the answer is displayed through a "websocket" connection to one instance, while the request may be processed by the other.</li>
+    <li>Pods become interchangeable. Two of them run, and Kubernetes can start the new one before stopping the old one (<a href="#reliability">ch. 15</a>).</li>
+  </ul>
+  <h3>A desired state, enforced continuously</h3>
+  <p>A small sidecar container, the <strong>reconciler</strong>, compares the chat's configuration with the one written in code every 30 seconds and corrects any drift, the same idea as a Kubernetes controller. I added it after a surprise: Open WebUI closed sign-up by itself every time it created the administrator account. My command printed "open" while visitors got an error. Only the end-to-end test, which checks what a visitor actually experiences, caught it.</p>
+  <div class="encart piege"><p class="etiquette">Trap I hit: 2,791 tokens to say hello</p><p>A real visitor got a "context exceeded" error for a one-line question. This version of Open WebUI added the description of its built-in tools (history, notes, memory, clock…) to every message, about 2,791 tokens. On a CPU reading at 34 tokens/s, that's <strong>more than a minute before the first word</strong>. With those tools turned off, the first word arrives in under a second. On a small machine, every token you send the model has to earn its place.</p></div>
+  <p>Since a CPU still makes you wait, a filter shows a message as soon as the question is sent ("The model is reading your question…") and removes it at the first word. The same filter caps visitors' answers at 1,024 tokens.</p>
+</section>
+
+<section id="rag">
+  <h2><span class="num">11</span>Searching your documents: embeddings and RAG</h2>
+  <p class="retenir">RAG finds the passages of your documents closest to a question and hands them to the model along with it. It works here and the tests prove it, but it's closed on the public demo.</p>
+  <p>An <strong>embedding model</strong> turns a text into a list of numbers, a <em>vector</em>, so that two texts with similar meaning give two nearby vectors. This is the basis of <strong>RAG</strong> (<em>retrieval-augmented generation</em>): to answer from your documents, you look for the passages closest to the question, then give them to the model with the question.</p>
+  <div class="encart mesure"><p class="etiquette">Measured</p><p>With Qwen3-Embedding-0.6B (vectors of 1,024 numbers), "How do I install a Kubernetes cluster?" sits close to "Steps to deploy Kubernetes" (similarity 0.80) and far from "Apple pie recipe" (0.36). In an end-to-end test, a document containing a secret code is uploaded, split and vectorized, and the chat then finds the code (<code>KIWI-4242</code>) when asked.</p></div>
+  <p>On the public demo, document upload is closed, because it would let anyone put the embedding model to work. The admin tests still demonstrate the feature.</p>
+</section>
+
+<section id="security">
+  <h2><span class="num">12</span>Security, layer by layer</h2>
+  <p class="retenir">Protection comes in five overlapping layers, each with its own tests. Two independent reviews still found holes, including a serious CORS flaw, and everything they found has been fixed.</p>
+  <p>No single protection is perfect, so I stack them. If one layer gives way, the next one limits the damage. This is what people call <strong>defense in depth</strong>.</p>
+  <figure>{{schema:defense}}<figcaption>Five layers, from the outside in. Each one has its own tests.</figcaption></figure>
+  <h3>The network: everything is forbidden, except what is needed</h3>
+  <p>By default in Kubernetes, every pod can talk to every other pod and reach the Internet. NetworkPolicies (enforced here by Cilium) turn that around: deny everything by default, then allow each legitimate flow with its own rule. The chat only talks to LiteLLM, its database and Redis. LiteLLM only talks to the models and its database. The database talks to nobody outside.</p>
+  <div class="encart mesure"><p class="etiquette">Measured</p><p>An "intruder" pod placed in another namespace tries to reach each service, and everything is blocked. A control pod stays reachable, which proves the blocking comes from the rules rather than from a failure. That makes <strong>17 checks</strong> on the chat side and 15 on the monitoring side, the control included. Apart from DNS, neither LiteLLM nor the chat can reach the Internet.</p></div>
+  <h3>Pods: as little power as possible</h3>
+  <p>None of our application pods (in the <code>llm</code>, <code>monitoring</code> and <code>site</code> namespaces) runs as root. They all have a read-only file system, no Linux capabilities and no Kubernetes API token, since they don't need one. The cluster's own machinery is another story: the Envoy Gateway and cert-manager controllers need an API token to do their job, and the host's network agent, Cilium, runs privileged.</p>
+  <p>Secrets (keys, passwords) are generated at deploy time, never displayed, and never passed as command arguments, where they would be visible. That last part only became true after the second review, which noticed that Redis received its password as a command argument. It now reads it from a private configuration file.</p>
+  <h3>The supply chain: a real case</h3>
+  <p>All our application images are pinned by digest rather than by a tag that can move, and all models by their sha256. The two controllers installed with Helm (Envoy Gateway, cert-manager) are pinned by chart version. This isn't paranoia. <strong>LiteLLM, which this lab depends on, was compromised twice in 2026.</strong> In March, trojaned versions 1.82.7 and 1.82.8 were published on PyPI (<a href="https://securitylabs.datadoghq.com/articles/litellm-compromised-pypi-teampcp-supply-chain-campaign/" target="_blank" rel="noopener noreferrer">Datadog's analysis</a>). In October it happened again, Docker images included, with 1.107.0 (<a href="https://docs.litellm.ai/blog/security-incident-oct-21-2026" target="_blank" rel="noopener noreferrer">official advisory</a>). Both were built to steal credentials.</p>
+  <p>The lessons are easy to state. Pinning isn't enough, so you also verify the image signature (with <code>cosign</code>). You let a new release mature before deploying it, since the October incident was spotted within hours. And you contain, so that a compromised component can reach as little as possible.</p>
+  <p>I only half apply them. I did check the LiteLLM image's signature with cosign, and it's valid: it was produced by BerriAI's official release pipeline on GitHub. That proves where the image comes from. It says nothing if the pipeline itself is compromised. And I broke my own maturation rule, since the version I deployed, 1.112.0, was barely a day old. Containment holds up better. Our LiteLLM has no Internet access apart from DNS and only holds its own secrets. Until the second review, even that wasn't quite true: LiteLLM connected to PostgreSQL as the superuser, so a compromised LiteLLM could have read the chat's database. Each application now has its own unprivileged account, confined to its own database.</p>
+  <h3>Two independent reviews, and what they found</h3>
+  <p>Before sharing the link, I had the site reviewed independently, without handing over my own conclusions. The review tested from the outside, the way an attacker would, and read the configuration. It found a real problem I had missed.</p>
+  <div class="encart piege"><p class="etiquette">The most serious flaw</p><p>The chat API accepted requests from any website, with the visitor's cookies (an overly open default CORS setting). The lab's temporary domain name ends in <code>sslip.io</code>, and for a browser every <code>*.sslip.io</code> is "the same site". An attacker could have set up their own <code>xxx.sslip.io</code> page and read the conversations of any visitor who opened it. Now only the site's exact address is allowed, and a test checks it.</p></div>
+  <p>That first review also found the account list visible to guests, an open redirect through the profile picture, two paths that bypassed the message limit, and internal Grafana metrics left exposed. Each finding was re-verified, fixed, then added to the tests. A second review, this time of the article, found the PostgreSQL superuser and the Redis password mentioned above, along with several approximations in the text itself, corrected in this version.</p>
+</section>
+
+<section id="abuse">
+  <h2><span class="num">13</span>Quotas and abuse: what protects the service</h2>
+  <p class="retenir">The bill is fixed, so abuse can only hurt availability. Three levels of limits are there to answer "busy" fast instead of keeping people in a long queue.</p>
+  <p>A link shared publicly attracts curious people, and sometimes scripts. The budget isn't at risk, since nothing is billed per request (<a href="#cost">ch. 16</a>). Availability is: ten compute slots in all fill up fast (the measurements are in <a href="#scale">chapter 18</a>). Three layers protect it, from the outside in:</p>
+  <ol>
+    <li>The gateway: global limits per type of request (messages, logins, pages), and circuit breakers that answer 503 right away instead of piling requests up. These limits are counted per gateway instance, so with two instances the real ceiling is up to twice the written value.</li>
+    <li>LiteLLM: the chat's key allows 10 concurrent requests, one per slot. Past that, an immediate 429.</li>
+    <li>The chat and the engine: answers capped at 1,024 tokens, reasoning capped and never switchable or raisable by a parameter, bounded context.</li>
+  </ol>
+  <p>Guest account creation is capped as well, at 20 per minute, with the same flaw as the gateway: each of the two replicas counts in its own memory, and the count resets whenever a replica restarts, so the real ceiling is up to 40. That's why a burst of new visitors in a test got 29 accounts, not 20, before hitting a "lots of people right now, try again in a minute" page (503 with <code>Retry-After: 60</code>).</p>
+  <h3>The second pass on abuse, and what it found</h3>
+  <p>Before sharing the link, I turned the question around: what can a visitor do with their session, besides chatting? The answer was "too much".</p>
+  <div class="encart piege"><p class="etiquette">Trap I hit: a guest who became administrator</p><p>On a fresh database, Open WebUI makes the <em>first</em> account created an administrator. During a redeploy, my guest service stayed open while Open WebUI restarted on an empty database: the first account created was a guest, and it became administrator. The real administrator account was never created, and neither was the filter that caps answers, which I install with that account. The tests caught it: "the administrator cannot log in", "2,661 tokens instead of 1,024". The rogue account had never been used after its creation (most likely my own script's automatic check had created it), and I demoted it right away. Since then there are three independent locks: the guest service creates nothing while Open WebUI has no administrator, it never hands out a session that isn't a plain "user", and the reconciler demotes any unexpected administrator every 30 seconds. The deploy script, for its part, suspends the guest service until the administrator exists.</p></div>
+  <p>The rest fits in one sentence: a visitor could <em>write</em> to the application far beyond what the chat needs. I tried closing paths one at a time, then changed methods. By driving a real browser through a normal visit, I recorded what the chat actually writes: one message, and the time zone. The gateway now only allows those writes (plus the end of an answer and "stop generating") and refuses everything else, the same way the network refuses everything by default. That change closed three doors I hadn't seen: multi-megabyte settings accepted and stored in the database, the embedding model usable by anyone, and two Anthropic-compatible endpoints that let you chat with no answer cap and no message limit.</p>
+  <p>The same recording showed a dumber, older bug. While loading the page, the browser got some twenty 503 errors on the interface's files. My circuit breaker, set to 100 concurrent requests for the whole chat, tripped under a single visitor, who fires about a hundred at once. The model is protected further down (30 messages a minute, 10 concurrent requests per key), so the breaker went up to 2,048, and a test now checks that a full page load gets no refusals. The nastiest part came next. My new rules were "accepted" according to Kubernetes, and yet nothing changed: 2 MB went through despite the size cap, and so did the forbidden writes. When I finally read the Envoy proxies' log, one line explained everything: the new configuration was being <em>rejected</em> (one of my rate-limit rules produced a "duplicate descriptor"), and Envoy kept serving the old one, silently. Once that rule was fixed, everything applied at once: the allow-list, and a 256 KiB cap per request (a 2 MB message now gets a 413). Since then, after every gateway change, I don't settle for its "accepted" status: I check the proxies' log, and a test replays the expected effect.</p>
+  <div class="encart clair"><p class="etiquette">What remains possible</p><p>Since the gateway can't see visitors' addresses, limits are global, and a malicious visitor can make the service "busy" for everyone else for a while. They can't raise the bill, read other people's data or get around the quotas. A network flood attack (DDoS) is beyond anything the cluster can handle; that's the job of an edge network (<a href="#entry">ch. 7</a>), which the lab doesn't have.</p></div>
+</section>
+
+<section id="monitoring">
+  <h2><span class="num">14</span>Isolated, public monitoring</h2>
+  <p class="retenir">Monitoring has its own namespace, so it keeps working when the chat falls over. Its public face really is read-only, and it holds no personal data.</p>
+  <p>Monitoring that lives in the same space as what it watches goes down with it. Here it has its own namespace and its own network rules: if the chat goes down, the status page keeps saying so, and the chat has no access at all to monitoring.</p>
+  <ul>
+    <li>Prometheus (private, no public route) reads metrics from the engine (each copy of the 4B separately), the API gateway and the embedding model every 5 seconds: generation speed, running and queued requests, latency, time to first token…</li>
+    <li>Probes test the site the way a visitor would, over HTTPS, certificate included. A "ready" pod doesn't prove the service answers; a successful request does.</li>
+    <li>Alert rules cover a component down, saturation, a certificate about to expire…</li>
+    <li>Grafana, the front, is <a href="/status/">public</a> and read-only for real. Hiding the login form isn't enough, because the API still accepts a password and an anonymous user can still query the data source. So login is disabled entirely, the dashboard is provisioned from code and can't be edited, and the data source only holds aggregated metrics.</li>
+  </ul>
+  <div class="encart mesure"><p class="etiquette">Measured</p><p>10 targets out of 10 are monitored (each copy of the 4B counts as one). Every write attempt as an anonymous user is refused (creating a dashboard, changing the data source, logging in as <code>admin/admin</code>…). Searching the metrics for personal labels returns 0 series. And during the load test in <a href="#scale">chapter 18</a>, which pushed the chat to saturation, the status page answered all 421 of its loads without a single error.</p></div>
+</section>
+
+<section id="reliability">
+  <h2><span class="num">15</span>Updates without downtime, and how far the proof goes</h2>
+  <p class="retenir">I restarted the whole chat while a visitor was using it, and the visitor saw 0 errors. That proves the mechanics work. A real version upgrade would be a tougher test, and I haven't run one.</p>
+  <p>Kubernetes can update an application progressively, provided you give it the means:</p>
+  <figure>{{schema:rolling}}<figcaption>A rolling update: the new instance must be ready before the old one stops.</figcaption></figure>
+  <ul>
+    <li>Stateless pods (<a href="#chat">ch. 10</a>), two of them, preferably on two different nodes.</li>
+    <li>A "one more, none less" strategy (<code>maxSurge: 1</code>, <code>maxUnavailable: 0</code>).</li>
+    <li>A graceful shutdown. A stopping instance gets 60 seconds: it first waits 10 seconds for the gateway to stop sending it visitors, then finishes the answers in progress.</li>
+    <li>A disruption budget (PodDisruptionBudget), so at least one instance always stays in service, even during maintenance on a node.</li>
+  </ul>
+  <div class="encart mesure"><p class="etiquette">Measured: the proof</p><p>Both chat instances are restarted, same version, while a visitor uses the chat with short messages. The replacement takes 67 seconds. Meanwhile the visitor makes 106 page loads, 106 session checks and 14 model messages, 226 requests in all, with <strong>0 errors and 0 seconds of interruption</strong>. Their account still exists afterwards, since its state lives in PostgreSQL.</p></div>
+  <p>The test has limits, and I'd rather spell them out. A real version upgrade applies database migrations at startup, which a restart at the same version never exercises. And the 60-second shutdown window is shorter than the longest answer: 1,024 tokens at about 15 tokens per second take around 68 seconds, so a very long answer in progress could be cut off. I haven't tested that case.</p>
+  <p>Two unplanned events backed the result up. An invalid nginx configuration of mine never reached visitors: the new pod refused to start and the old ones kept serving. And when the cluster's control plane was unreachable for about ten seconds, the site kept answering, because traffic doesn't go through it.</p>
+  <p class="note">The 4B model works differently. Each inference machine only has room for one copy, but there are two of them, so the copies are updated one after the other. For the minute or so one takes to restart (70 seconds measured, download and verification included), the other keeps serving, with half the slots. An update of the 4B no longer needs the fallback to the 0.6B; that's kept for a real failure.</p>
+</section>
+
+<section id="cost">
+  <h2><span class="num">16</span>The cost, line by line</h2>
+  <p class="retenir">About 12 euro cents an hour, or roughly €83 for 30 days, with nothing billed per request. That's also the maximum: the number of machines is capped in the code, and so is the bill.</p>
+  <p>Nothing here is billed per request: no external API, no purchased tokens. I pay for the machines that are switched on, and this provider doesn't bill their network traffic, within fair use. So a million visitors wouldn't cost a cent more. They would just see "busy".</p>
+  <div class="tableau"><table>
+    <thead><tr><th>Item</th><th>Price</th><th>Quantity</th><th>€/hour</th></tr></thead>
+    <tbody>
+      <tr><td>"System" nodes (4 vCPUs, 8 GB)</td><td>€0.0199/h</td><td>2</td><td>0.0398</td></tr>
+      <tr><td>"Inference" nodes (4 vCPUs, 16 GB)</td><td>€0.0255/h</td><td>2 (the maximum)</td><td>0.0510</td></tr>
+      <tr><td>Load balancer and public address (converted from CHF)</td><td>≈ €0.025/h</td><td>1</td><td>0.0250</td></tr>
+      <tr><td><strong>Total</strong></td><td></td><td></td><td><strong>≈ €0.1158/h</strong></td></tr>
+    </tbody>
+  </table></div>
+  <p>Over 30 days (720 hours) that comes to about <strong>€83</strong>. The inference pool is capped at 2 machines in the code, and it already has both, so today's cost is also the maximum. These are catalog prices excluding VAT, and the load balancer, priced in Swiss francs, is converted at roughly 1 CHF to €1. This provider's "shared" Kubernetes control plane is free, with no availability guarantee. The lab runs on trial credits and will be destroyed at the end of December 2026, with a single command.</p>
+  <div class="encart clair"><p class="etiquette">Good to know</p><p>I found no spending cap enforced by the provider. The guarantee comes from the architecture (a bounded number of machines in the code, no per-request cost), not from a contract, so you have to watch the billing dashboard yourself.</p></div>
+  <h3>Fixed cost or pay-per-use: an architecture choice</h3>
+  <p>The lab chose a fixed cost: the bill is bounded, and so is capacity. Beyond it, the service answers "busy". The opposite option, an external API billed per token, gives you capacity that follows demand, and a bill that follows it too, an abuser's included. Companies often combine the two: a reserved, amortized baseline capacity, and an overflow to an external API, behind the same gateway and with a capped budget.</p>
+  <h3>The next step, taken on launch day</h3>
+  <p>I had priced this step in advance, knowing it took more than switching on a machine: a second inference node would add nothing on its own while the 4B ran as a single copy. So on launch day I asked for a second copy of the 4B. Since the inference pool is declared as 1 to 2 nodes, the cluster autoscaler saw that the new copy had nowhere to go and added the second machine by itself, within a few minutes; anti-affinity puts one copy on each machine. Then each copy went from 2 to 4 conversations at a time, with nothing changing for users (still 4,096 tokens per conversation). The Kubernetes Service spreads connections across the two copies; declaring each copy in LiteLLM, which would balance request by request, would do a little better. For about <strong>€18 more a month</strong> (€0.0255 an hour), the 4B's capacity doubled, and the number of conversations it serves at once more than doubled, from 2 to 8. The measurements are in <a href="#scale">chapter 18</a>.</p>
+</section>
+
+<section id="lessons">
+  <h2><span class="num">17</span>Twelve real-world traps</h2>
+  <p class="retenir">Twelve things surprised me while building this, and every one was caught by a measurement or a test, none by reading the documentation.</p>
+  <p>This is the part I learned the most from:</p>
+  <ol class="lecons">
+    <li><strong>The cluster's DNS doesn't carry the usual label</strong> (<code>k8s-app=coredns</code> rather than <code>kube-dns</code>). A network rule written from memory would have cut name resolution for the whole platform.</li>
+    <li><strong>Turning reasoning off on the server meant nothing</strong>: a client could switch it back on with a single parameter.</li>
+    <li><strong>The load balancer hides visitors' addresses</strong> (the gateway sees 172.21.x), so a per-visitor limit would have punished everyone.</li>
+    <li><strong>Open WebUI closed sign-up by itself</strong>: my command said "open", visitors got an error.</li>
+    <li><strong>2,791 tokens for a "hello"</strong>: invisible built-in tools, and over a minute of waiting on CPU.</li>
+    <li><strong>A regular user saw no model at all</strong>, because Open WebUI's model access control was on.</li>
+    <li><strong>"Nancy, capital of France"</strong>: routing by complexity isn't routing by risk.</li>
+    <li><strong>Two settings that capped nothing</strong>: neither <code>--n-predict</code> nor the default parameters bounded answer length. A request asking for 3,000 tokens got 2,272.</li>
+    <li><strong>The load balancer cuts a silent connection after about 50 seconds.</strong> I first thought only a non-streaming API call would suffer, not the chat, which streams word by word. The load test proved me wrong: a question stuck in the queue for more than ~50 seconds without receiving a single byte got cut too (<a href="#scale">ch. 18</a>).</li>
+    <li><strong>Every <code>*.sslip.io</code> is "the same site"</strong> for a browser. Combined with a default CORS setting, that was an open door.</li>
+    <li><strong>A model at 0.12 tokens per second, without a single error.</strong> When I doubled the small model's context, I underestimated how much memory it would need. Its container sat right at its limit, the kernel kept evicting the model file, and every token meant rereading the disk: 8 seconds per token, with no crash and no alert. With memory sized from measurements it's back to 33.8 tokens/s, and an alert now watches generation speed.</li>
+    <li><strong>One option too many, two models down.</strong> My fault, entirely. I rolled out an option that doesn't exist in this version of the server to both models, one after the other, and both failed. A fallback is useless when everything falls at once, and the chat was unavailable for about five minutes. Since then I change one model at a time, and check every option against the help of the version actually deployed.</li>
+  </ol>
+  <p>Two smaller ones, for the record. Grafana's links were broken, because relative URLs got reinterpreted under <code>/status/</code>. And when I published the English version, the language switcher didn't show up for me: the site sent no caching instructions, so my browser kept the old page. Pages are now revalidated on every visit.</p>
+</section>
+
+<section id="scale">
+  <h2><span class="num">18</span>Scaling up, the way companies do it</h2>
+  <p class="retenir">Inference capacity runs out first. I measured it: about ten people chatting at the same time get served with no errors, and past that the chat answers "busy" right away. Every traffic level after that breaks something new, and each practice companies use answers one of those breaks.</p>
+  <p>The interesting question about a lab is how it would grow. Rather than a list of trendy tools, here is the method I'd apply to a real service: start from measurements, find what breaks first, fix that one thing, then measure again.</p>
+  <h3>Capacity, measured before and after</h3>
+  <p>I started from a calculation. The 4B writes about 15 tokens per second, so a 300-token answer (about fifteen lines) holds a slot for roughly twenty seconds. With a single copy and two slots, that gave 6 answers per minute at best, and "at best" was doing a lot of work: the 15 tokens/s were measured with a single request, and the calculation ignored reading the conversation history (<a href="#inference">ch. 5</a>) and reasoning, which adds 13 to 35 seconds. My conclusion was that about ten active users would saturate the lab.</p>
+  <p>On launch day I doubled the 4B and raised each copy to four conversations (<a href="#cost">ch. 16</a>), measuring before and after along the real path a visitor takes: HTTPS, gateway, guest account, Open WebUI, LiteLLM, the <code>auto</code> model, answers of 300 tokens at most. First test, bursts: N messages sent in the same second.</p>
+  <div class="tableau"><table>
+    <thead><tr><th>Messages in the same second</th><th>Before (1 copy of the 4B, 2 slots)</th><th>After (2 copies, 4 slots each)</th></tr></thead>
+    <tbody>
+      <tr><td>4</td><td>All served, first word after 18.8 s (median)</td><td>All served, 1.6 s</td></tr>
+      <tr><td>6</td><td>5 served, 1 connection cut, ~15 s</td><td>6 served, 2.5 s</td></tr>
+      <tr><td>8</td><td>5 served, 2 refused, 1 cut</td><td>8 served, 2.5 s</td></tr>
+      <tr><td>12</td><td>5 served, 6 refused, 1 cut</td><td>10 served, 2 refused as "busy" (429), 0 cut, 3.2 s</td></tr>
+    </tbody>
+  </table></div>
+  <p>At full load each answer is written more slowly: about 9 tokens per second per person before, 5 to 6 after. More people get served, each a little more slowly. The second test is closer to real life: each simulated person writes, reads the answer for 30 to 60 seconds, then writes again, for 4 minutes. The p95 is the delay that 95% of answers stay under.</p>
+  <div class="tableau"><table>
+    <thead><tr><th>Active people</th><th>Before</th><th>After</th></tr></thead>
+    <tbody>
+      <tr><td>6</td><td>18 answers, 1 cut, first word after 6.5 s (median)</td><td>19 answers, 0 errors, first word after 0.9 s (p95: 10.9 s), ~7.4 tokens/s</td></tr>
+      <tr><td>10</td><td>20 answers, 8 refused, 3 cut, first word after 36 s</td><td>32 answers, 0 refused, 0 errors, first word after 1.0 s (p95: 22 s), ~5.7 tokens/s</td></tr>
+    </tbody>
+  </table></div>
+  <div class="encart mesure"><p class="etiquette">What else the test showed</p><p>The "cut" connections before weren't failures. They were questions stuck in the queue for more than ~50 seconds without receiving a byte, which the load balancer dropped when its idle timeout ran out (<a href="#lessons">ch. 17</a>). With enough slots the queue went away, and the cuts with it. Throughout the test the cluster didn't move: 4 machines, no pending pods, no restarts. Meanwhile a probe loaded the article and the status page every 2 seconds: 421 loads each, 0 errors, 0.18 s on average (worst case 0.42 s for the article, and once 6.2 s for the status page). The saturated chat didn't take its neighbors down.</p></div>
+  <div class="encart clair"><p class="etiquette">In plain words</p><p>About ten people chatting at the same time get served with no errors; past that, the chat answers "busy" right away. That's measured, but with short questions and answers of 300 tokens at most. A long conversation costs far more: if it loses its slot, just 1,000 tokens of history take 22 seconds to read (<a href="#inference">ch. 5</a>). Inference capacity is still the scarce resource, here as at the big players, and it explains the choices in earlier chapters, from refusing fast instead of making people wait, to capping answer length and keeping reasoning for the questions that justify it.</p></div>
+  <figure>{{schema:echelle}}<figcaption>Each traffic level reveals a new bottleneck. You fix only that one, then measure again.</figcaption></figure>
+  <h3>Four scaling traps, already visible here</h3>
+  <ol class="lecons">
+    <li><strong>A "local" limit multiplies with instances.</strong> While preparing this chapter, I checked a point in Envoy's documentation that I had missed: a local rate limit <a href="https://gateway.envoyproxy.io/docs/tasks/traffic/local-rate-limit/" target="_blank" rel="noopener noreferrer">applies to a single instance</a> of the gateway. Ours runs as two instances, so the "30 messages per minute" is really up to 60. The guest service has the same flaw: its 20 account creations per minute are counted in memory by each replica and reset on every restart. Here it's harmless, because LiteLLM caps concurrent requests further down, but with twenty instances a local limit hardly limits anything. The answer is a global limit, whose counter all instances share (Envoy uses a rate-limit service backed by Redis for that). LiteLLM has the same constraint: <a href="https://docs.litellm.ai/docs/proxy/load_balancing" target="_blank" rel="noopener noreferrer">with several instances, its counters must be shared in Redis</a>, otherwise each one counts on its own.</li>
+    <li><strong>CPU is the wrong signal to scale on.</strong> Kubernetes' classic autoscaling (the <em>Horizontal Pod Autoscaler</em>) adds pods when CPU crosses a threshold. But a model that writes uses all its CPU whether it serves one conversation or four, so CPU says "full" from the first request and tells you nothing about demand. The right signal is the queue, meaning the number of requests waiting for a free slot. llama.cpp already publishes it and Prometheus collects it, and a tool such as KEDA can scale a deployment on that kind of metric. A telling detail: our cluster doesn't even have the metrics API that CPU-based autoscaling needs.</li>
+    <li><strong>Cold starts arrive after the peak.</strong> A new 4B pod takes 70 seconds before it can serve (downloading and verifying 2.5 GB, then loading), and a fresh machine adds a few minutes: that's how long the cluster took to add the second inference machine on launch day. Traffic from a social network climbs much faster than that, so new capacity shows up after the wave has already hit. With models of tens of GB on GPUs, the gap gets worse. Hence three practices: keep reserved capacity that is already warm, bring models closer to the machines (local cache, internal mirror), and shed load cleanly while the peak lasts. Public APIs do it openly: Anthropic documents an <a href="https://platform.claude.com/docs/en/api/errors" target="_blank" rel="noopener noreferrer"><code>overloaded_error</code> (529)</a> for those moments.</li>
+    <li><strong>State becomes the weak link.</strong> Stateless pods multiply effortlessly; a database doesn't. Our PostgreSQL is a single instance with no persistent volume, and LiteLLM runs as a single instance too. For LiteLLM, the real prerequisite to running several is sharing its counters in Redis (point 1). Its database migrations (run by Prisma) take a lock, so instances starting together won't trip over each other; moving the migrations out of startup into a separate deployment step is good practice, not a blocker. For the database itself, at scale you move to a managed service, or to a Kubernetes operator (such as CloudNativePG) with replicas, continuous backups and point-in-time recovery. And restores are tested regularly, because a backup that has never been restored is just a hypothesis.</li>
+  </ol>
+  <h3>How companies do it</h3>
+  <p>The lab is run by one person, for one month. A company lives with other constraints: several teams, audits, people joining and leaving, years of operation. Each practice below answers one of those, and the table shows what the lab does at its own size:</p>
+  <div class="tableau"><table>
+    <thead><tr><th>Practice</th><th>The problem it solves</th><th>In the lab</th><th>In a company</th></tr></thead>
+    <tbody>
+      <tr><td><strong>An edge network</strong> (CDN, WAF, anti-DDoS)</td><td>Flood attacks, bots, distant visitors</td><td>None: directly exposed behind the load balancer (<a href="#entry">ch. 7</a>)</td><td>Cloudflare, Akamai, Fastly or the cloud's own offering, with a locked-down origin</td></tr>
+      <tr><td><strong>Deploying through Git</strong> (GitOps)</td><td>"Who changed what, when, and how do we roll back?"</td><td>Scripts run by hand, followed by tests</td><td>Argo CD or Flux: the cluster applies what is merged in Git, after review; rolling back means reverting a commit</td></tr>
+      <tr><td><strong>Admission policies</strong></td><td>A rule that depends on human vigilance ends up forgotten</td><td>Pod Security "restricted"</td><td>On top of that, Kyverno or OPA Gatekeeper: allowed registries, mandatory signed images, required resource limits</td></tr>
+      <tr><td><strong>A verified supply chain</strong></td><td>A compromised dependency, like LiteLLM twice in 2026</td><td>Application images pinned by digest, models by sha256, LiteLLM's signature checked with cosign</td><td>Signatures checked at admission (Sigstore), a software bill of materials (SBOM), vulnerability scanning, an internal mirror for images and models</td></tr>
+      <tr><td><strong>Centralized secrets</strong></td><td>A secret copied by hand ends up in a history or a ticket</td><td>Generated at deploy time, never displayed</td><td>A central vault (Vault, or the cloud's own) synced into the cluster, with automatic rotation</td></tr>
+      <tr><td><strong>Several teams on one cluster</strong></td><td>A team must not see, starve or break the one next door</td><td>One namespace per role, segmented network, a resource quota per namespace (ResourceQuota), with 0 load balancers and 0 volumes</td><td>On top of that: per-team access rights (RBAC), routes managed by each team, and quotas that become each team's allowance</td></tr>
+      <tr><td><strong>Per-team AI budgets</strong> (FinOps)</td><td>An inference bill nobody can explain</td><td>Per-key quotas</td><td>Budgets per team and per key, internal chargeback, spending alerts, cost per token tracked over time</td></tr>
+      <tr><td><strong>Reliability objectives</strong> (SLOs)</td><td>"Available" means nothing without a number</td><td>Probes, alerts, a status page</td><td>Measured objectives (for example: 99% of first words in under 2 seconds), an <a href="https://sre.google/sre-book/embracing-risk/" target="_blank" rel="noopener noreferrer">error budget</a> that arbitrates between new features and stability, on-call, blameless incident reviews</td></tr>
+      <tr><td><strong>Following a request end to end</strong></td><td>"Why did this answer take 40 seconds?"</td><td>Aggregated metrics</td><td>Distributed traces (OpenTelemetry), from the gateway to the engine, and centralized logs</td></tr>
+      <tr><td><strong>Data governance</strong></td><td>Conversations, personal data, legal obligations</td><td>Visitors' conversations never stored, no personal data in metrics, accounts purged after 36 hours</td><td>Written retention periods, encryption, an audit log, data residency, an impact assessment</td></tr>
+      <tr><td><strong>LLM-specific security</strong></td><td>Prompt injection, harmful content, data leaks</td><td>Capped answers, reasoning capped and never switchable by a parameter</td><td>Input and output moderation, injection detection, red teaming and evaluations before every new model</td></tr>
+    </tbody>
+  </table></div>
+  <h3>And at the very largest players</h3>
+  <p>Further up, the principles stay the same, but everything changes by orders of magnitude:</p>
+  <ul>
+    <li>GPUs (or dedicated chips) with memory tens of times faster. The "speed × size" law from <a href="#inference">chapter 5</a> still holds, with a very different ceiling.</li>
+    <li>GPU-native engines (vLLM, SGLang…) with large-scale continuous batching, a cache of conversation beginnings already read (<em>prefix caching</em>) and speculative decoding.</li>
+    <li>Reading and writing split across different machines, with routing that sends each request where its context is already cached. Open projects such as <a href="https://cloud.google.com/blog/topics/ai-infrastructure/llm-d-1-0-an-open-source-stack-for-distributed-inference" target="_blank" rel="noopener noreferrer">llm-d</a> bring this approach to Kubernetes.</li>
+    <li>Multiple regions, for latency, resilience and data residency.</li>
+  </ul>
+  <p>The lab does none of this. Still, every line of this chapter answers a problem I actually ran into here at small scale: a limit that doesn't limit, a start-up too slow for a spike, a single database. Watching those things break is what made the practices make sense to me.</p>
+</section>
+
+<section id="reproduce">
+  <h2><span class="num">19</span>Reproduce it yourself</h2>
+  <p class="retenir">Six steps deploy everything, six commands prove it works, and the exact versions are listed below.</p>
+  <p>Everything is driven by small scripts, in chapter order. Each step has its deploy command and its proof command:</p>
+<pre><code># 1. The cluster and its pools (OpenTofu, encrypted state)
+bash scripts/k0.sh deployer
+# 2. The gateway (Envoy Gateway) and automatic HTTPS (cert-manager)
+bash scripts/k2.sh controleurs &amp;&amp; bash scripts/k2.sh passerelle prod
+# 3. The models (downloaded at an exact revision, verified by sha256; two copies of the 4B)
+bash scripts/k3.sh deployer 4b &amp;&amp; bash scripts/k3.sh deployer 0.6b
+# 4. The API, the chat, the state, the guest service, the network, the routes
+bash scripts/k4.sh deployer &amp;&amp; bash scripts/k4.sh public
+# 5. This article, then monitoring
+bash scripts/site.sh deployer &amp;&amp; bash scripts/k5.sh deployer
+# 6. A quota per namespace (bounded resources, 0 load balancers, 0 volumes)
+kubectl apply -f platform/quotas.yaml
+
+# The proofs
+bash scripts/k4.sh tester        # end to end: HTTPS, keys, quotas, chat, RAG, guests, security review
+bash scripts/k4.sh reseau        # 17 network checks
+bash scripts/k4.sh routage       # routing, effort, abuse attempts
+bash scripts/k4.sh sans-coupure  # an update while a visitor is using it
+bash scripts/k5.sh tester        # monitoring: read-only, no personal data
+K4_PUBLIC=https://&lt;host&gt; python3 -I scripts/k10-charge.py   # load test along a visitor's path</code></pre>
+  <p class="note">The scripts and their output are in French, the lab's working language.</p>
+  <h3>Versions used</h3>
+  <div class="tableau"><table>
+    <thead><tr><th>Component</th><th>Version</th></tr></thead>
+    <tbody>
+      <tr><td>Kubernetes (managed, Infomaniak) · OpenTofu</td><td>1.37 · 1.11</td></tr>
+      <tr><td>Envoy Gateway · cert-manager · Cilium</td><td>1.10.0 · 1.21.3 · provided by the host</td></tr>
+      <tr><td>llama.cpp (server)</td><td>server-v1.1.0</td></tr>
+      <tr><td>Models</td><td>Qwen3-4B (Q4_K_M) · Qwen3-0.6B (Q8_0) · Qwen3-Embedding-0.6B (Q8_0)</td></tr>
+      <tr><td>LiteLLM · Open WebUI</td><td>1.112.0 · 0.13.5</td></tr>
+      <tr><td>PostgreSQL + pgvector · Redis</td><td>17 · 7.4</td></tr>
+      <tr><td>Prometheus · blackbox exporter · Grafana</td><td>3.16.0 · 0.29.1 · 13.3.2</td></tr>
+    </tbody>
+  </table></div>
+  <details class="code"><summary>See an example: default network deny and one allow rule</summary>
+<pre><code>apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: default-deny, namespace: llm }
+spec: { podSelector: {}, policyTypes: [Ingress, Egress] }     # nobody in, nobody out
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: { name: llama-ingress, namespace: llm }
+spec:
+  podSelector: { matchLabels: { app: llama } }
+  policyTypes: [Ingress]
+  ingress:
+    - from: [ { podSelector: { matchLabels: { app: litellm } } } ]   # simplified: the real rule also lets Prometheus read the metrics
+      ports: [ { protocol: TCP, port: 8080 } ]</code></pre></details>
+  <details class="code"><summary>See an example: the LiteLLM router (model and effort)</summary>
+<pre><code>- model_name: auto
+  litellm_params:
+    model: auto_router/complexity_router
+    complexity_router_config:
+      return_raw_model_name: true
+      tier_boundaries: { simple_medium: -0.02, medium_complex: 0.2, complex_reasoning: 0.6 }
+      tiers:
+        SIMPLE: qwen3-0.6b               # very short messages, translations
+        MEDIUM: qwen3-4b                 # everyday and technical questions, no reasoning
+        COMPLEX: qwen3-4b-effort-192     # code: 192 reasoning tokens
+        REASONING: qwen3-4b-reflexion    # reasoning requested: 512 tokens</code></pre></details>
+  <details class="code"><summary>See an example: a path closed to the public, by the gateway</summary>
+<pre><code>apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: HTTPRouteFilter
+metadata: { name: refus-public, namespace: llm }
+spec:
+  directResponse:
+    statusCode: 403
+    body: { type: Inline, inline: '{"detail": "Not available on this public demo."}' }
+# … then, in the chat route:
+- matches: [ { path: { type: PathPrefix, value: /api/v1/users/search } } ]
+  filters: [ { type: ExtensionRef, extensionRef: { group: gateway.envoyproxy.io, kind: HTTPRouteFilter, name: refus-public } } ]</code></pre></details>
+</section>
+
+<section id="limits">
+  <h2><span class="num">20</span>The limits, honestly</h2>
+  <p class="retenir">Here is what the lab doesn't do, or does badly: small models, data that can vanish, no edge network and no per-visitor limit, several single points of failure, and no measure of answer quality.</p>
+  <ul>
+    <li>The models are small and slow. That's the premise of the lab, not a hidden flaw. Capacity is small too: past about ten people at once, the chat answers "busy", and a long conversation eventually runs into its 4,096 tokens (<a href="#scale">ch. 18</a>).</li>
+    <li>Data is temporary. The database lives in a temporary folder of the cluster, so it survives application updates but not the re-creation of its own pod. Losing that pod (a node drain, maintenance by the host, a failure) also wipes LiteLLM's keys, and the chat stays down until I rerun the deploy script. The database has no volume, no backup and no disruption budget.</li>
+    <li>No per-visitor limit until the load balancer passes on the original address. And the "local" limits apply per instance: up to twice the written value at the gateway, and up to 40 account creations a minute instead of 20 at the guest service (<a href="#scale">ch. 18</a>).</li>
+    <li>No edge network (CDN, WAF, anti-DDoS), so a network flood attack would make the service unreachable (<a href="#entry">ch. 7</a>).</li>
+    <li>LiteLLM runs as a single instance, which makes it a single point of failure. Running two mainly requires sharing its counters in Redis.</li>
+    <li>Two chat instances, not always on two nodes. Spreading them across nodes is only a preference, and as I write, both are on the same one. A strict rule would block the rolling update, which needs a free spot for the new instance; with only two nodes, that's a trade-off.</li>
+    <li>No encryption between services inside the cluster. Cilium can do it with WireGuard; it isn't turned on.</li>
+    <li>Every model start depends on Hugging Face, since there's no local cache. A model that restarts while Hugging Face is unreachable won't start until it's back.</li>
+    <li>The model pods keep a permanent HTTPS exit (port 443) to any public address, for the whole pod, server included, because the initial download needs it. DNS resolution is open everywhere.</li>
+    <li>No quality evaluation. The tests check that things work, not that the answers are good: there's no reference question set and no non-regression check for the router or the models.</li>
+    <li>No content moderation. A small model can say silly things, or worse, and the banner says so.</li>
+    <li>Alerts don't notify anyone yet; they show on the status page without being sent.</li>
+    <li>A single zone, a single shared control plane, and a one-month lifespan.</li>
+  </ul>
+  <p>If this article taught you something, the best feedback is to <a href="/">try the chat</a>, watch the <a href="/status/">monitoring</a> react, and, if you like, <a href="https://ko-fi.com/hidigoudi" target="_blank" rel="noopener noreferrer">support the project</a>. Thanks for reading this far.</p>
+</section>
