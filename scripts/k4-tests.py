@@ -10,6 +10,7 @@ import math
 import os
 import ssl
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -87,11 +88,8 @@ host = PUB.split("://", 1)[1]
 
 print("── 1. L'adresse publique, vue par un visiteur")
 code, ent, corps = http("GET", PUB + "/")
-if WEB == PUB:
-    verifier("la page d'accueil répond (le chatbot)", code == 200 and b"<html" in corps.lower(), "HTTP %s" % code)
-    verifier("ce n'est PAS la page de test « bonjour »", b"bonjour" not in corps.lower()[:3000], "")
-else:
-    print("  ⚠ « / » est encore la page de test « bonjour » : le chatbot est testé par un tunnel interne (essais 8 et 9)")
+# Les essais d'administration passent par un tunnel (WEB) : la connexion par mot de passe est fermée au public.
+verifier("la page d'accueil répond (le chatbot)", code == 200 and b"<html" in corps.lower(), "HTTP %s" % code)
 code, ent, _ = http("GET", "http://" + host + "/", suivre=False, delai=15)
 verifier("http:// est redirigé vers https://", code in (301, 302, 307, 308) and entete(ent, "location").startswith("https://"), "HTTP %s → %s" % (code, entete(ent, "location") or "?"))
 code, ent, _ = http("GET", PUB + "/v1/models")
@@ -305,6 +303,14 @@ if j11:
     verifier("un message de 2 Mo est refusé à la passerelle (taille maximale 256 Kio)", code == 413, "HTTP %s" % code)
     code, _, _ = http("POST", PUB + "/api/v1/auths/update/timezone", {"timezone": "Europe/Paris"}, a11)
     verifier("une écriture prévue passe (fuseau horaire de l'interface)", code == 200, "HTTP %s" % code)
+    code, _, _ = http("POST", PUB + "/api/v1/auths/update/timezone", {"timezone": "x" * 4096}, a11)
+    verifier("un « fuseau horaire » de 4 Kio est refusé (route à part, 1 Kio au plus)", code == 413, "HTTP %s" % code)
+    moi11 = json_ou_vide(http("GET", PUB + "/api/v1/auths/", entetes=a11)[2]).get("id", "")
+    for suffixe in ("info", "active"):
+        code, _, _ = http("GET", PUB + "/api/v1/users/%s/%s" % (moi11, suffixe), entetes=a11)
+        verifier("fermé au public : fiche d'un compte (/users/<id>/%s : e-mail, rôle, activité)" % suffixe, code == 403, "HTTP %s" % code)
+    code, _, _ = http("GET", PUB + "/api/v1/users/%s/profile/image" % moi11, entetes=a11)
+    verifier("les avatars restent visibles (/users/<id>/profile/image)", code == 200, "HTTP %s" % code)
     # Vraie poignée de main websocket, 101 attendu.
     import base64, socket
     hote = PUB.split("://", 1)[1].split("/")[0]
@@ -329,8 +335,10 @@ if j11:
     requete = urllib.request.Request(PUB + "/api/chat/completions", method="POST", headers={**a11, "Content-Type": "application/json"}, data=json.dumps({
         "model": "qwen3-0.6b", "stream": True, "max_tokens": 3000,
         "messages": [{"role": "user", "content": "Écris une histoire très très longue, d'au moins 5000 mots, sur un dragon."}]}).encode())
+    internes = ["?"]
     try:
         with ouvreur().open(requete, timeout=400) as r:
+            internes = sorted(k.lower() for k in r.headers.keys() if k.lower().startswith(("x-litellm", "llm_provider", "x-process-time")))
             for ligne in r:
                 ligne = ligne.decode("utf-8", "replace").strip()
                 if ligne.startswith("data:") and ligne != "data: [DONE]":
@@ -342,6 +350,27 @@ if j11:
     except Exception as e:  # noqa: BLE001
         fin = "erreur : %s" % str(e)[:60]
     verifier("un invité qui demande 3 000 jetons en obtient au plus 1 024", 0 < morceaux <= 1030, "%d morceaux (≈ jetons) en %.0f s, fin : %s" % (morceaux, time.time() - t0, fin))
+    verifier("aucun en-tête interne (x-litellm-*, llm_provider-*, x-process-time) ne sort vers le visiteur", internes == [], ", ".join(internes) or "aucun")
+    # Le filtre du chat (v3) : liste blanche du corps, et 2 générations au plus lancées par compte sur 3 s.
+    def court(extra):
+        time.sleep(3.5)                      # hors de la fenêtre du compteur de rafale
+        corps_req = {"model": "qwen3-0.6b", "stream": False, "messages": [{"role": "user", "content": "Compte de 1 à 50, séparés par des virgules."}]}
+        corps_req.update(extra)
+        code, _, corps = http("POST", PUB + "/api/chat/completions", corps_req, a11, delai=120)
+        d = json_ou_vide(corps)
+        return code, len(d.get("choices") or []), (d.get("usage") or {}).get("completion_tokens")
+    code, choix, jetons = court({"max_tokens": 1, "n_predict": 12})
+    verifier("n_predict ne contourne plus max_tokens (1 demandé)", code == 200 and jetons == 1, "HTTP %s, %s jeton(s)" % (code, jetons))
+    code, choix, jetons = court({"max_tokens": 4, "n": 3})
+    verifier("n: 3 ne donne qu'une réponse (une seule place du moteur)", code == 200 and choix == 1, "HTTP %s, %s réponse(s)" % (code, choix))
+    time.sleep(3.5)
+    resultats = []
+    def un():
+        resultats.append(http("POST", PUB + "/api/chat/completions", {"model": "qwen3-0.6b", "stream": False, "max_tokens": 2,
+                                                                       "messages": [{"role": "user", "content": "ok"}]}, a11, delai=120)[0])
+    fils = [threading.Thread(target=un) for _ in range(4)]
+    [f.start() for f in fils]; [f.join() for f in fils]
+    verifier("4 générations lancées d'un coup par un même compte : 2 servies, les autres refusées", sorted(resultats) == [200, 200, 400, 400], "codes %s" % sorted(resultats))
     http("DELETE", WEB + "/api/v1/users/%s" % crees[-1], entetes=wa, delai=30) if "wa" in dir() and crees[-1] else None
 
 print()

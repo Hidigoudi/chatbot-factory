@@ -11,9 +11,11 @@ spec:
   replicas: 2
   strategy:
     type: RollingUpdate
+    # Une instance à la fois, l'autre sert. Pas de pod en surplus : le pool system n'a pas toujours la mémoire pour un
+    # troisième, et c'est ce qui laissait les deux instances sur le même nœud après une mise à jour.
     rollingUpdate:
-      maxSurge: 1
-      maxUnavailable: 0              # l'ancienne instance ne s'arrête qu'une fois la nouvelle prête
+      maxSurge: 0
+      maxUnavailable: 1
   selector:
     matchLabels: { app: open-webui }
   template:
@@ -24,13 +26,16 @@ spec:
       nodeSelector:
         custom.kaas.infomaniak.cloud/workload: system
       terminationGracePeriodSeconds: 60      # le temps de finir les réponses en cours
-      affinity:
-        podAntiAffinity:                     # une instance par nœud si possible
-          preferredDuringSchedulingIgnoredDuringExecution:
-            - weight: 100
-              podAffinityTerm:
-                topologyKey: kubernetes.io/hostname
-                labelSelector: { matchLabels: { app: open-webui } }
+      # Une instance par nœud. Compté par révision (pod-template-hash), donc encore vrai après une mise à jour.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector: { matchLabels: { app: open-webui } }
+          matchLabelKeys: [pod-template-hash]
+      tolerations:                       # nœud perdu : pod remplacé après 30 s au lieu des 5 minutes par défaut
+        - { key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+        - { key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
       # L'image tourne en root par défaut (HOME=/root) : utilisateur imposé, dossiers d'écriture explicites plus bas.
       securityContext:
         runAsNonRoot: true
@@ -155,7 +160,7 @@ spec:
               # rel="external" et data-sveltekit-reload, sinon le routeur de l'interface intercepte les liens (page introuvable).
               # Changer « timestamp » avec le texte, pour qu'Open WebUI réaffiche le bandeau.
               value: |
-                [{"id": "bienvenue-micro-lab", "type": "info", "title": "Bienvenue", "content": "👋 **Bienvenue dans le micro-lab !** De petits modèles ouverts (Qwen3) tournent ici sur **CPU, sans GPU** : ils sont lents, et souvent dans l'erreur.<br>✅ **Bien** : discuter, expliquer simplement, reformuler, traduire, un petit bout de code. ⚠️ **Peu fiable** : faits précis, chiffres, dates. ⛔ **Pas ici** : fichiers, recherche web, images, voix.<br>Réponses de 1 024 jetons au plus, conversations temporaires, « occupé » s'il y a foule. N'écrivez aucune donnée personnelle.<br><a href=\"/article/#essayer\" rel=\"external\" data-sveltekit-reload>🧭 Mode d'emploi</a> <a href=\"/article/en/#try\" rel=\"external\" data-sveltekit-reload>🧭 Guide in English</a> <a href=\"/article/\" rel=\"external\" data-sveltekit-reload>📖 L'article</a> <a href=\"/status/\" rel=\"external\" data-sveltekit-reload>📊 État du service</a> <a href=\"https://ko-fi.com/hidigoudi\" target=\"_blank\" rel=\"external noopener noreferrer\">☕ Soutenir</a> <a href=\"https://matthieu.meurillon.net/\" target=\"_blank\" rel=\"external noopener noreferrer\">🌐 L'auteur</a>", "dismissible": false, "timestamp": 1796227200}]
+                [{"id": "bienvenue-micro-lab", "type": "info", "title": "Bienvenue", "content": "👋 **Bienvenue dans le micro-lab !** De petits modèles ouverts (Qwen3) tournent ici sur **CPU, sans GPU** : ils sont lents, et souvent dans l'erreur.<span class=\"lab-detail\"><br>✅ <b>Bien</b> : discuter, expliquer simplement, reformuler, traduire, un petit bout de code. ⚠️ <b>Peu fiable</b> : faits précis, chiffres, dates. ⛔ <b>Pas ici</b> : fichiers, recherche web, images, voix.<br>Réponses de 1 024 jetons au plus, conversations non enregistrées, « occupé » s'il y a foule. N'écrivez aucune donnée personnelle.</span><br><a href=\"/article/#essayer\" rel=\"external\" data-sveltekit-reload>🧭 Mode d'emploi</a> <a href=\"/article/en/#try\" rel=\"external\" data-sveltekit-reload>🧭 Guide in English</a> <a href=\"/article/\" rel=\"external\" data-sveltekit-reload>📖 L'article</a> <a href=\"/status/\" rel=\"external\" data-sveltekit-reload>📊 État du service</a> <a href=\"https://ko-fi.com/hidigoudi\" target=\"_blank\" rel=\"external noopener noreferrer\">☕ Soutenir</a> <a href=\"https://matthieu.meurillon.net/\" target=\"_blank\" rel=\"external noopener noreferrer\">🌐 L'auteur</a>", "dismissible": false, "timestamp": 1796234400}]
             # Suggestions de l'accueil : chacune tombe sur un palier différent du routeur (vérifié avec « auto »).
             - name: DEFAULT_PROMPT_SUGGESTIONS
               value: |
@@ -179,8 +184,8 @@ spec:
             - { name: data, mountPath: /data }
             - { name: tmp, mountPath: /tmp }
           resources:
-            requests: { cpu: 250m, memory: 768Mi }
-            limits: { memory: 3Gi }
+            requests: { cpu: 250m, memory: 1Gi }    # mesuré : ~690 Mio de mémoire propre + cache, pic 1,4 Go
+            limits: { memory: 2Gi }
           startupProbe:
             httpGet: { path: /health, port: http }
             periodSeconds: 5
@@ -190,11 +195,13 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 3
+          # Vivant = capable de lire sa base. Sans session, /api/config compte les utilisateurs : si PostgreSQL a été recréé
+          # (base vide, tables absentes), la sonde échoue, Open WebUI redémarre, recrée ses tables et son administrateur.
           livenessProbe:
-            httpGet: { path: /health, port: http }
+            httpGet: { path: /api/config, port: http }
             periodSeconds: 30
             timeoutSeconds: 10
-            failureThreshold: 6
+            failureThreshold: 4
         # Réconciliateur. Open WebUI referme l'inscription chaque fois qu'il crée l'admin depuis l'environnement
         # (« Disable signup since we now have an admin »), donc à chaque base neuve. Cette boucle remet l'état voulu
         # toutes les 30 s, comme un contrôleur Kubernetes.
@@ -245,12 +252,21 @@ data:
   attente.py: |
     """
     title: Attente sympathique et garde-fou (micro-lab)
-    description: Affiche un message pendant que le modèle (sur CPU) lit la question, l'efface au premier mot, et plafonne la longueur des réponses des visiteurs.
-    version: 2
+    description: Affiche un message pendant que le modèle (sur CPU) lit la question, l'efface au premier mot. Pour les visiteurs, ne laisse passer que les paramètres utiles au chat, plafonne la longueur des réponses et le nombre de générations lancées d'un coup.
+    version: 3
     """
     import random
+    import time
 
-    PLAFOND = 1024   # jetons par réponse visiteur : déjà une à deux minutes de calcul sur CPU
+    PLAFOND = 1024      # jetons par réponse visiteur : déjà une à deux minutes de calcul sur CPU
+    RAFALE = 2          # générations lancées par un même compte…
+    FENETRE = 3         # …sur cette fenêtre (secondes). Une requête peut en demander plusieurs (une par message_id).
+
+    # Liste blanche du corps envoyé au modèle par un visiteur. Tout le reste est retiré : n (plusieurs réponses d'un coup),
+    # n_predict et autres paramètres propres à llama.cpp (ils l'emportent sur max_tokens), files, features, tool_ids, tools,
+    # response_format, logit_bias… Les paramètres du client (« params ») ont déjà été fusionnés dans le corps à ce stade.
+    INTERNES = {"model", "messages", "stream", "stream_options", "metadata"}
+    NOMBRES = {"temperature": (0.0, 2.0), "top_p": (0.0, 1.0), "presence_penalty": (-2.0, 2.0), "frequency_penalty": (-2.0, 2.0)}
 
     MESSAGES = [
         "🧠 Le modèle lit votre question… il tourne sur CPU, comptez quelques secondes.",
@@ -260,17 +276,53 @@ data:
     ]
 
 
+    def nettoyer(body):
+        """Le corps d'un visiteur, réduit à la liste blanche, max_tokens borné."""
+        propre = {k: body[k] for k in INTERNES if k in body}
+        demandes = [body.get(k) for k in ("max_tokens", "max_completion_tokens")]
+        valides = [v for v in demandes if isinstance(v, int) and not isinstance(v, bool) and 0 < v <= PLAFOND]
+        propre["max_tokens"] = min(valides) if valides else PLAFOND
+        for cle, (bas, haut) in NOMBRES.items():
+            v = body.get(cle)
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and bas <= v <= haut:
+                propre[cle] = v
+        stop = body.get("stop")
+        if isinstance(stop, str) and len(stop) <= 32:
+            propre["stop"] = stop
+        elif isinstance(stop, list) and len(stop) <= 4 and all(isinstance(x, str) and len(x) <= 32 for x in stop):
+            propre["stop"] = stop
+        return propre
+
+
+    async def trop_d_un_coup(requete, utilisateur):
+        """Vrai si ce compte a déjà lancé RAFALE générations dans la fenêtre. Compteur dans le Redis du chat, donc commun aux
+        deux instances d'Open WebUI. Sans Redis joignable, on laisse passer : la passerelle et LiteLLM gardent leurs limites."""
+        redis = getattr(getattr(getattr(requete, "app", None), "state", None), "redis", None)
+        if redis is None or not utilisateur:
+            return False
+        cle = "lab:rafale:%s" % utilisateur
+        try:
+            pipe = redis.pipeline(transaction=True)
+            pipe.set(cle, 0, ex=FENETRE, nx=True)    # la fenêtre démarre à la première génération
+            pipe.incr(cle)
+            _, nombre = await pipe.execute()
+        except Exception:  # noqa: BLE001
+            return False
+        return nombre > RAFALE
+
+
     class Filter:
         def __init__(self):
             self.en_attente = set()   # message_id dont le message d'attente est encore affiché
 
-        async def inlet(self, body: dict, __event_emitter__=None, __metadata__=None, __user__=None) -> dict:
-            # Plafond visiteur (sans lui : 3 000 jetons demandés, 2 272 obtenus).
-            if (__user__ or {}).get("role") != "admin":
-                for cle in ("max_tokens", "max_completion_tokens"):
-                    if cle in body and not (isinstance(body[cle], int) and 0 < body[cle] <= PLAFOND):
-                        body[cle] = PLAFOND
-                body.setdefault("max_tokens", PLAFOND)
+        async def inlet(self, body: dict, __event_emitter__=None, __metadata__=None, __user__=None, __request__=None) -> dict:
+            utilisateur = __user__ or {}
+            if utilisateur.get("role") != "admin":
+                # Sans ce tri : 3 000 jetons obtenus avec max_tokens 1 et n_predict 3 000 ; n: 4 occupait quatre places.
+                body = nettoyer(body)
+                if await trop_d_un_coup(__request__, utilisateur.get("id")):
+                    raise Exception("Deux réponses à la fois au plus : réessayez dans quelques secondes. "
+                                    "(Two replies at a time at most: try again in a few seconds.)")
             if __event_emitter__:
                 message = random.choice(MESSAGES)
                 if "reflexion" in str(body.get("model", "")):
@@ -302,6 +354,12 @@ data:
     import time
     import urllib.error
     import urllib.request
+    import signal
+    import sys
+
+    # PID 1 dans son conteneur : sans gestionnaire, SIGTERM est ignoré et le pod attend toute sa période de grâce
+    # (90 s pour LiteLLM) avant d'être tué, en état « Error ».
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
     BASE = "http://127.0.0.1:8080"
     VOULU = {

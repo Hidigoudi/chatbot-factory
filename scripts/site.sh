@@ -20,6 +20,11 @@ hote() {
 # Empreinte du script (csp-script.txt) dans la CSP de nginx ; si la configuration change, redémarrage progressif.
 appliquer_nginx() {
   local empreinte; empreinte=$(cat "$(dirname "$PAGE")/csp-script.txt" 2>/dev/null) || { echo "❌ empreinte du script absente (assembler l'article d'abord)"; return 1; }
+  # L'empreinte en ligne reste acceptée jusqu'à la publication suivante : pendant la transition, une page servie par un pod
+  # pas encore à jour (ou gardée par le navigateur) exécute encore son script.
+  local en_ligne; en_ligne=$(kubectl -n site get configmap nginx-conf -o jsonpath='{.data.default\.conf}' 2>/dev/null \
+    | grep -o "script-src [^;]*" | grep -o "'sha256-[A-Za-z0-9+/=]*'" | head -1)
+  [ -n "$en_ligne" ] && [ "$en_ligne" != "$empreinte" ] && empreinte="$empreinte $en_ligne"
   local sortie; sortie=$(sed "s|__SCRIPT_CSP__|$empreinte|" "$DIR/00-site.yaml" | kubectl apply -f - 2>&1) || { echo "$sortie"; return 1; }
   if echo "$sortie" | grep -q "configmap/nginx-conf configured"; then
     kubectl -n site rollout restart deploy/article >/dev/null && kubectl -n site rollout status deploy/article --timeout=180s >/dev/null \
@@ -30,13 +35,13 @@ appliquer_nginx() {
 publier() {
   local d; d="$(dirname "$PAGE")"
   python3 -I "$d/build.py" --hote "$(hote)" >/dev/null || { echo "❌ l'assemblage de l'article a échoué"; return 1; }
+  appliquer_nginx || return 1      # d'abord la CSP qui accepte le nouveau script, ensuite seulement la page qui le contient
   local fichiers=(index.html index-en.html chat.css apercu-fr.png apercu-en.png favicon.svg sitemap.xml robots.txt) args=() taille=0
   for f in "${fichiers[@]}"; do args+=(--from-file="$f=$d/$f"); taille=$(( taille + $(wc -c < "$d/$f") )); done
   [ "$taille" -lt 900000 ] || { echo "❌ $taille octets : un ConfigMap est limité à 1 Mo."; return 1; }
   # --server-side : l'annotation last-applied de l'apply classique est limitée à 256 Ko
   kubectl -n site create configmap article "${args[@]}" --dry-run=client -o yaml | kubectl apply --server-side --force-conflicts -f - >/dev/null \
     && echo "✅ article publié (FR + EN, $taille octets). Les pods le voient en ~1 minute (volume ConfigMap), sans redémarrage."
-  appliquer_nginx
 }
 
 case "${1:-aide}" in

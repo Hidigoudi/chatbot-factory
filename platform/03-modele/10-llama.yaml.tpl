@@ -28,6 +28,10 @@ spec:
         modele: __ALIAS__
     spec:
       automountServiceAccountToken: false   # aucun besoin de l'API Kubernetes
+      priorityClassName: "__PRIORITE__"     # vide pour le modèle principal ; « lab-secondaire » pour le petit, qui cède sa place si un nœud manque
+      tolerations:                          # nœud perdu : pod remplacé après 30 s au lieu des 5 minutes par défaut
+        - { key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+        - { key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
       # inference pour les modèles principaux, system pour un petit modèle qui tient dans la marge de la plateforme.
       nodeSelector:
         custom.kaas.infomaniak.cloud/workload: __POOL__
@@ -37,7 +41,7 @@ spec:
           requiredDuringSchedulingIgnoredDuringExecution:
             - topologyKey: kubernetes.io/hostname
               labelSelector: { matchLabels: { app: llama, modele: __ALIAS__ } }
-      terminationGracePeriodSeconds: 60
+      terminationGracePeriodSeconds: 90     # 40 s d'attente (preStop) pour finir les réponses en cours, puis l'arrêt
       # L'image tourne en root par défaut : on impose un utilisateur pour passer restricted.
       securityContext:
         runAsNonRoot: true
@@ -98,8 +102,8 @@ spec:
             - "off"                      # le modèle réfléchissait quand même dans sa réponse (vu en K4)
             - --reasoning-budget
             - "0"
-            - --n-predict                # plafond de réponse quoi que demande le client (vérifié par scripts/k7-routage.py)
-            - "1024"
+            - --n-predict                # longueur par défaut seulement : un max_tokens envoyé par le client l'emporte (mesuré : 3 000 jetons
+            - "1024"                     # obtenus). Le vrai plafond du chat est le filtre d'Open WebUI.
             - --metrics
             - --no-webui
             - --load-mode                # pas de mmap : à court de mémoire, le conteneur meurt au lieu de ramer en silence
@@ -107,6 +111,9 @@ spec:
           ports:
             - name: http
               containerPort: 8080
+          # À l'arrêt, le pod sort du Service tout de suite mais continue 40 s : les réponses déjà commencées se terminent.
+          lifecycle:
+            preStop: { sleep: { seconds: 40 } }
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -178,3 +185,16 @@ spec:
     - name: http
       port: 8080
       targetPort: http
+---
+# Au plus une copie retirée à la fois par une maintenance de nœud (avec une seule copie, l'éviction reste permise).
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: llama-__NOM__
+  namespace: llm
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app: llama
+      modele: __ALIAS__

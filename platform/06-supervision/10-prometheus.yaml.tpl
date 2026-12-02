@@ -45,10 +45,16 @@ data:
 
       # Vie privée : LiteLLM est déjà réglé pour ne pas produire d'étiquettes personnelles, ceci est le second verrou.
       # On jette la série entière plutôt que l'étiquette : retirer l'étiquette fusionnerait des séries et fausserait les chiffres.
+      # Deux instances : le service sans tête renvoie l'adresse de chacune (par le Service ordinaire, on en mesurerait une au hasard).
       - job_name: litellm
-        static_configs:
-          - targets: ["litellm.llm.svc.cluster.local:4000"]
-            labels: { composant: passerelle-api }
+        dns_sd_configs:
+          - names: ["litellm-pods.llm.svc.cluster.local"]
+            type: A
+            port: 4000
+            refresh_interval: 15s
+        relabel_configs:
+          - target_label: composant
+            replacement: passerelle-api
         metric_relabel_configs:
           - source_labels: [__name__]
             regex: "litellm_(proxy_total_requests_metric|proxy_failed_requests_metric|request_total_latency_metric|llm_api_time_to_first_token_metric|input_tokens_metric|output_tokens_metric)(_total|_count|_sum|_bucket)?|litellm_in_flight_requests"
@@ -125,21 +131,38 @@ data:
             for: 2m
             labels: { gravite: majeure }
             annotations: { resume: "L'article ne répond plus." }
-          - alert: ModeleHorsLigne
-            expr: up{job="llama"} == 0
+          # Les copies du 4B et les instances de LiteLLM sont découvertes par DNS : une copie arrêtée DISPARAÎT de la liste au lieu
+          # de passer à 0. On compte donc ce qui répond, au lieu d'attendre un « up == 0 » qui ne viendrait jamais.
+          - alert: ModelePrincipalHorsLigne
+            expr: absent(up{job="llama", modele="qwen3-4b"} == 1)
             for: 2m
             labels: { gravite: critique }
-            annotations: { resume: "Un modèle de chat ne publie plus ses mesures (pod arrêté ou en démarrage)." }
+            annotations: { resume: "Plus aucune copie du modèle principal ne répond : le petit modèle assure seul le repli." }
+          - alert: CopieDuModelePrincipalManquante
+            expr: count(up{job="llama", modele="qwen3-4b"} == 1) < 2
+            for: 5m
+            labels: { gravite: majeure }
+            annotations: { resume: "Une seule copie du modèle principal répond : capacité divisée par deux, plus de marge en cas de panne." }
+          - alert: ModeleRapideHorsLigne
+            expr: up{job="llama", modele="qwen3-0.6b"} == 0 or absent(up{job="llama", modele="qwen3-0.6b"})
+            for: 2m
+            labels: { gravite: majeure }
+            annotations: { resume: "Le petit modèle ne répond plus : le 4B prend aussi les messages courts, et il n'y a plus de repli." }
           - alert: EmbeddingsHorsLigne
             expr: up{job="embeddings"} == 0
             for: 2m
             labels: { gravite: majeure }
             annotations: { resume: "Le modèle d'embeddings est arrêté : la recherche dans les documents ne fonctionne plus." }
           - alert: PasserelleApiHorsLigne
-            expr: up{job="litellm"} == 0
+            expr: absent(up{job="litellm"} == 1)
             for: 2m
             labels: { gravite: critique }
-            annotations: { resume: "LiteLLM ne répond plus : plus de chat, plus d'API." }
+            annotations: { resume: "Aucune instance de LiteLLM ne répond : plus de chat, plus d'API." }
+          - alert: InstanceDeLaPasserelleApiManquante
+            expr: count(up{job="litellm"} == 1) < 2
+            for: 5m
+            labels: { gravite: majeure }
+            annotations: { resume: "Une seule instance de LiteLLM répond : plus de marge en cas de panne." }
       - name: capacite
         rules:
           - alert: FileDAttenteDuModele

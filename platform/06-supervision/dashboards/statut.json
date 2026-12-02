@@ -267,8 +267,8 @@
   {
    "id": 5,
    "type": "stat",
-   "title": "Modèle 4B",
-   "description": "Le modèle principal (Qwen3-4B) répond à Prometheus.",
+   "title": "Modèle 4B (copies)",
+   "description": "Le modèle principal tourne en deux copies, une par machine. Avec une seule, le service continue, moitié moins vite.",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
@@ -282,30 +282,14 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "up{job=\"llama\",modele=\"qwen3-4b\"}",
+     "expr": "count(up{job=\"llama\",modele=\"qwen3-4b\"} == 1) or vector(0)",
      "instant": true
     }
    ],
    "fieldConfig": {
     "defaults": {
      "noValue": "—",
-     "mappings": [
-      {
-       "type": "value",
-       "options": {
-        "1": {
-         "text": "EN LIGNE",
-         "color": "green",
-         "index": 0
-        },
-        "0": {
-         "text": "HORS LIGNE",
-         "color": "red",
-         "index": 1
-        }
-       }
-      }
-     ],
+     "unit": "suffix: / 2",
      "thresholds": {
       "mode": "absolute",
       "steps": [
@@ -314,8 +298,12 @@
         "value": null
        },
        {
-        "color": "green",
+        "color": "orange",
         "value": 1
+       },
+       {
+        "color": "green",
+        "value": 2
        }
       ]
      }
@@ -483,8 +471,8 @@
   {
    "id": 8,
    "type": "stat",
-   "title": "Passerelle (LiteLLM)",
-   "description": "La passerelle qui contrôle les clés, les quotas et le routage entre les modèles.",
+   "title": "Passerelle (instances)",
+   "description": "La passerelle d'API (clés, quotas, routage entre les modèles) tourne en deux instances. Avec une seule, le service continue.",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
@@ -498,30 +486,14 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "up{job=\"litellm\"}",
+     "expr": "count(up{job=\"litellm\"} == 1) or vector(0)",
      "instant": true
     }
    ],
    "fieldConfig": {
     "defaults": {
      "noValue": "—",
-     "mappings": [
-      {
-       "type": "value",
-       "options": {
-        "1": {
-         "text": "EN LIGNE",
-         "color": "green",
-         "index": 0
-        },
-        "0": {
-         "text": "HORS LIGNE",
-         "color": "red",
-         "index": 1
-        }
-       }
-      }
-     ],
+     "unit": "suffix: / 2",
      "thresholds": {
       "mode": "absolute",
       "steps": [
@@ -530,8 +502,12 @@
         "value": null
        },
        {
-        "color": "green",
+        "color": "orange",
         "value": 1
+       },
+       {
+        "color": "green",
+        "value": 2
        }
       ]
      }
@@ -806,7 +782,7 @@
    "id": 13,
    "type": "stat",
    "title": "Générations en cours",
-   "description": "Réponses en cours de génération, tous modèles confondus (2 emplacements par modèle).",
+   "description": "Réponses en cours de génération, tous modèles confondus (10 emplacements en tout : 2 copies du 4B × 4, et 2 pour le 0,6B).",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
@@ -932,7 +908,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "litellm_in_flight_requests",
+     "expr": "sum(litellm_in_flight_requests)",
      "instant": true
     }
    ],
@@ -970,7 +946,7 @@
    "id": 16,
    "type": "timeseries",
    "title": "Vitesse de génération (jetons/s)",
-   "description": "Débit moyen de génération, par modèle. Le petit modèle va plus vite : c'est l'intérêt de lui confier les questions simples.",
+   "description": "Débit moyen de génération par conversation, par modèle (moyenne des copies). Le petit modèle va plus vite : c'est l'intérêt de lui confier les questions simples.",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
@@ -984,7 +960,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "llamacpp:predicted_tokens_seconds",
+     "expr": "avg by (modele) (llamacpp:predicted_tokens_seconds)",
      "legendFormat": "{{modele}}"
     }
    ],
@@ -1016,7 +992,7 @@
    "id": 17,
    "type": "timeseries",
    "title": "Occupation des modèles",
-   "description": "Chaque modèle traite 2 requêtes à la fois ; au-delà, elles attendent leur tour.",
+   "description": "Le 4B traite 4 conversations à la fois par copie (une copie par nœud d'inférence), le 0,6B en traite 2 ; au-delà, elles attendent leur tour.",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
@@ -1030,12 +1006,12 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "llamacpp:requests_processing",
+     "expr": "sum by (modele) (llamacpp:requests_processing)",
      "legendFormat": "{{modele}} : en cours"
     },
     {
      "refId": "B",
-     "expr": "llamacpp:requests_deferred",
+     "expr": "sum by (modele) (llamacpp:requests_deferred)",
      "legendFormat": "{{modele}} : en attente"
     }
    ],
@@ -1081,7 +1057,7 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "llamacpp:prompt_tokens_seconds",
+     "expr": "avg by (modele) (llamacpp:prompt_tokens_seconds)",
      "legendFormat": "{{modele}}"
     }
    ],
@@ -1251,7 +1227,7 @@
    "id": 22,
    "type": "timeseries",
    "title": "Jetons par minute, côté modèles",
-   "description": "Un jeton vaut environ ¾ de mot. « Lus » : la question et son contexte ; « générés » : la réponse.",
+   "description": "Un jeton vaut environ 0,6 mot en français (0,75 en anglais). « Lus » : la question et son contexte ; « générés » : la réponse.",
    "datasource": {
     "type": "prometheus",
     "uid": "prometheus"
@@ -1265,12 +1241,12 @@
    "targets": [
     {
      "refId": "A",
-     "expr": "rate(llamacpp:tokens_predicted_total[1m]) * 60",
+     "expr": "sum by (modele) (rate(llamacpp:tokens_predicted_total[1m])) * 60",
      "legendFormat": "{{modele}} : générés"
     },
     {
      "refId": "B",
-     "expr": "rate(llamacpp:prompt_tokens_total[1m]) * 60",
+     "expr": "sum by (modele) (rate(llamacpp:prompt_tokens_total[1m])) * 60",
      "legendFormat": "{{modele}} : lus"
     }
    ],

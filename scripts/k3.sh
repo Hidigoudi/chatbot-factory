@@ -16,17 +16,19 @@ kubectl get nodes >/dev/null 2>&1 || { echo "Le cluster ne répond pas (KUBECONF
 catalogue() {
   case "$1" in
     4b)
-      POOL=inference; NOM=4b; ALIAS=qwen3-4b; CTX=16384; PARALLEL=4; THREADS=3; CPU=3; MEM_REQ=9Gi; MEM_LIM=10Gi; REPLICAS=${K3_REPLICAS:-2}
+      POOL=inference; NOM=4b; ALIAS=qwen3-4b; CTX=16384; PARALLEL=4; THREADS=3; CPU=3; MEM_REQ=9Gi; MEM_LIM=10Gi; REPLICAS=${K3_REPLICAS:-2}; PRIORITE=
       # 4 conversations de 4 096 jetons. Mesuré 6,4 Go à 8 192 de contexte ; ~144 Ko de cache KV par jeton, d'où ~7,6 Go attendus (à mesurer).
       URL="https://huggingface.co/Qwen/Qwen3-4B-GGUF/resolve/bc640142c66e1fdd12af0bd68f40445458f3869b/Qwen3-4B-Q4_K_M.gguf"
       SHA=7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5 ;;
     1.7b)
-      POOL=inference; NOM=1-7b; ALIAS=qwen3-1.7b; CTX=8192; PARALLEL=2; THREADS=3; CPU=3; MEM_REQ=3Gi; MEM_LIM=4Gi; REPLICAS=1
+      POOL=inference; NOM=1-7b; ALIAS=qwen3-1.7b; CTX=8192; PARALLEL=2; THREADS=3; CPU=3; MEM_REQ=3Gi; MEM_LIM=4Gi; REPLICAS=1; PRIORITE=
       URL="https://huggingface.co/Qwen/Qwen3-1.7B-GGUF/resolve/90862c4b9d2787eaed51d12237eafdfe7c5f6077/Qwen3-1.7B-Q8_0.gguf"
       SHA=061b54daade076b5d3362dac252678d17da8c68f07560be70818cace6590cb1a ;;
     0.6b)
-      # Palier rapide du routeur (K7), logé dans la marge du pool system.
-      POOL=system; NOM=0-6b; ALIAS=qwen3-0.6b; CTX=8192; PARALLEL=2; THREADS=2; CPU=1500m; MEM_REQ=3Gi; MEM_LIM=3584Mi; REPLICAS=1   # mesuré : 2,8 Go, dont 0,64 Go de modèle
+      # Sur un nœud d'inférence, dans la marge laissée par une copie du 4B (3,4 Gio réservables libres). D'abord placé sur le pool
+      # system : avec la plateforme en double, ses nœuds débordaient (un pod évincé pour manque de mémoire le 02/12).
+      # 500m de CPU garantis seulement : en cas de concurrence, le 4B (3 cœurs réservés) passe d'abord.
+      POOL=inference; NOM=0-6b; ALIAS=qwen3-0.6b; CTX=8192; PARALLEL=2; THREADS=2; CPU=500m; MEM_REQ=3Gi; MEM_LIM=3584Mi; REPLICAS=1; PRIORITE=lab-secondaire   # mesuré : 2,8 Go, dont 0,64 Go de modèle
       URL="https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/resolve/23749fefcc72300e3a2ad315e1317431b06b590a/Qwen3-0.6B-Q8_0.gguf"
       SHA=9465e63a22add5354d9bb4b99e90117043c7124007664907259bd16d043bb031 ;;
     *) echo "Modèle inconnu : $1 (4b, 1.7b ou 0.6b)"; exit 2 ;;
@@ -36,7 +38,7 @@ catalogue() {
 rendre() { # manifeste rempli, sur stdout
   sed -e "s|__POOL__|$POOL|g" -e "s|__NOM__|$NOM|g" -e "s|__ALIAS__|$ALIAS|g" -e "s|__URL__|$URL|g" -e "s|__SHA__|$SHA|g" \
       -e "s|__CTX__|$CTX|g" -e "s|__PARALLEL__|$PARALLEL|g" -e "s|__THREADS__|$THREADS|g" \
-      -e "s|__CPU__|$CPU|g" -e "s|__MEM_REQ__|$MEM_REQ|g" -e "s|__MEM_LIM__|$MEM_LIM|g" -e "s|__REPLICAS__|$REPLICAS|g" "$DIR/10-llama.yaml.tpl"
+      -e "s|__CPU__|$CPU|g" -e "s|__MEM_REQ__|$MEM_REQ|g" -e "s|__MEM_LIM__|$MEM_LIM|g" -e "s|__REPLICAS__|$REPLICAS|g" -e "s|__PRIORITE__|$PRIORITE|g" "$DIR/10-llama.yaml.tpl"
 }
 
 pod() { kubectl -n llm get pod -l "app=llama${ALIAS:+,modele=$ALIAS}" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null; }
@@ -48,6 +50,7 @@ deployer)
   catalogue "${2:-4b}"
   echo "── Modèle : $ALIAS  (fichier de $(echo "$URL" | sed 's|.*/||'))"
   kubectl apply -f "$DIR/00-namespace.yaml" || exit 1
+  kubectl apply -f "$HERE/../platform/priorites.yaml" >/dev/null || exit 1   # le 0,6B et les embeddings y font référence
   rendre | kubectl apply -f - || exit 1
   echo; echo "Suivez le démarrage :  bash scripts/k3.sh suivre"
   ;;

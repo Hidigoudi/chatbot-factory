@@ -54,15 +54,15 @@ Les scripts et leurs messages sont en français. Ils s'arrêtent au premier prob
 
 ## Ce que ça coûte
 
-Environ 0,09 € de l'heure dans la configuration de base (deux machines pour la plateforme, une pour le modèle principal,
-un load balancer), 0,12 € avec la deuxième machine d'inférence. Prix catalogue hors taxes de décembre 2026 : vérifiez
-la grille de l'hébergeur. `bash scripts/k0.sh pause` coupe les machines, `bash scripts/k0.sh zero` détruit tout et
+Environ 0,12 € de l'heure tel que décrit ici : deux machines pour la plateforme, deux pour les modèles (une copie du
+modèle principal sur chacune), un load balancer. 0,09 € avec une seule copie (`K3_REPLICAS=1 bash scripts/k3.sh deployer 4b`).
+Prix catalogue hors taxes de décembre 2026 : vérifiez la grille de l'hébergeur. `bash scripts/k0.sh pause` coupe les machines, `bash scripts/k0.sh zero` détruit tout et
 vérifie qu'il ne reste rien.
 
 ## Ce que ça ne fait pas
 
 Les modèles sont petits et lents. La base n'a pas de volume persistant ni de sauvegarde. Il n'y a ni CDN ni protection
-contre une attaque par saturation, ni limite par visiteur (le load balancer cache leur adresse). Le détail, et ce que
+contre une attaque par saturation, ni limite par adresse IP (le load balancer cache celle des visiteurs). Le détail, et ce que
 j'ajouterais en entreprise, est dans l'article.
 
 ## Sécurité

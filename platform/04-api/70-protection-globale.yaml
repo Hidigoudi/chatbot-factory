@@ -57,3 +57,42 @@ spec:
   circuitBreaker:
     maxPendingRequests: 10          # l'API n'attend pas : peu d'emplacements, on refuse vite
     maxParallelRequests: 8
+---
+# Le canal temps réel du chat (websocket, route à part). Un onglet ouvert = une connexion : 512 par instance d'Envoy suffisent
+# largement, et bornent ce qu'Open WebUI doit tenir en mémoire si quelqu'un en ouvre en masse. Les ouvertures sont limitées aussi.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: protection-websocket
+  namespace: llm
+spec:
+  targetRefs:
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: chatbot-websocket }
+  rateLimit:
+    local:
+      rules:
+        - limit: { requests: 600, unit: Minute }
+  circuitBreaker:
+    maxConnections: 512
+    maxParallelRequests: 512
+    maxPendingRequests: 64
+---
+# Le fuseau horaire (route chatbot-fuseau) : 1 Kio par requête au plus, 413 au-delà. Une écriture par arrivée sur le chat.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: protection-fuseau
+  namespace: llm
+spec:
+  targetRefs:
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: chatbot-fuseau }
+  rateLimit:
+    local:
+      rules:
+        - limit: { requests: 600, unit: Minute }
+  circuitBreaker:
+    maxPendingRequests: 64
+    maxParallelRequests: 128
+  requestBuffer:
+    limit: 1Ki
+    mode: BufferAndLimit

@@ -19,9 +19,15 @@ data:
   default.conf: |
     # Sans Cache-Control, le navigateur gardait l'ancienne version anglaise après une publication.
     # HTML revalidé à chaque visite (304 si inchangé), le reste gardé une heure.
-    map $sent_http_content_type $cache_article {
+    map $sent_http_content_type $cache_type {
       ~^text/html  "no-cache";
       default      "public, max-age=3600";
+    }
+    # Le style du bandeau du chat est revalidé à chaque visite, comme le HTML. Il passe par cette table et non par un
+    # add_header dans sa location : un add_header de location efface tous ceux du serveur (CSP, nosniff…).
+    map $uri $cache_article {
+      /static/custom.css  "no-cache";
+      default             $cache_type;
     }
     server {
       listen 8080;
@@ -30,8 +36,16 @@ data:
       absolute_redirect off;        # sinon le port interne 8080 fuit dans les redirections
       root /usr/share/nginx/html;
 
-      # Un seul script (le sommaire), autorisé par son sha256 : __SCRIPT_CSP__ est rempli par site.sh depuis
-      # article/csp-script.txt, généré par article/build.py. Tout autre script est refusé.
+      # Compression : la page pèse ~180 Ko de texte, quatre fois moins une fois compressée (les images PNG le sont déjà).
+      gzip on;
+      gzip_comp_level 6;
+      gzip_min_length 1024;
+      gzip_vary on;
+      gzip_types text/css text/plain application/xml image/svg+xml application/json;
+
+      # Un seul script (sommaire, barre de lecture), autorisé par son sha256 : __SCRIPT_CSP__ est rempli par site.sh depuis
+      # article/csp-script.txt, généré par article/build.py. Tout autre script est refusé. Pendant une publication,
+      # l'empreinte précédente reste acceptée : une page déjà en cache ou un pod pas encore à jour garde son script.
       add_header Content-Security-Policy "default-src 'none'; script-src __SCRIPT_CSP__; style-src 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" always;
       add_header X-Content-Type-Options "nosniff" always;
       add_header Referrer-Policy "same-origin" always;
@@ -46,7 +60,7 @@ data:
       location = /article/en { return 301 /article/en/; }
       location = /article/en/ { try_files /article/index-en.html =404; }
       # Open WebUI charge /static/custom.css (vide par défaut) : on y sert le style des liens du bandeau.
-      location = /static/custom.css { alias /usr/share/nginx/html/article/chat.css; default_type text/css; add_header Cache-Control "no-cache" always; }
+      location = /static/custom.css { alias /usr/share/nginx/html/article/chat.css; default_type text/css; }
       location /article/ { try_files $uri $uri/index.html =404; }
       location / { return 404; }
     }
@@ -71,13 +85,16 @@ spec:
       automountServiceAccountToken: false
       nodeSelector:
         custom.kaas.infomaniak.cloud/workload: system
-      affinity:
-        podAntiAffinity:               # une réplique par nœud si possible
-          preferredDuringSchedulingIgnoredDuringExecution:
-            - weight: 100
-              podAffinityTerm:
-                topologyKey: kubernetes.io/hostname
-                labelSelector: { matchLabels: { app: article } }
+      # Une réplique par nœud. Compté par révision (pod-template-hash), donc encore vrai après une mise à jour.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector: { matchLabels: { app: article } }
+          matchLabelKeys: [pod-template-hash]
+      tolerations:                     # nœud perdu : pod remplacé après 30 s au lieu des 5 minutes par défaut
+        - { key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+        - { key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
       securityContext:
         runAsNonRoot: true
         runAsUser: 101
@@ -89,6 +106,8 @@ spec:
           image: nginxinc/nginx-unprivileged@sha256:0c79d56aee561a1d81c63f00eee5fb5fe29279560cdc55e91425133104c7fbe6
           ports:
             - { name: http, containerPort: 8080 }
+          lifecycle:
+            preStop: { sleep: { seconds: 5 } }   # le temps que la passerelle retire le pod avant son arrêt
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -154,3 +173,13 @@ spec:
               gateway.envoyproxy.io/owning-gateway-name: public
       ports:
         - { protocol: TCP, port: 8080 }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: article
+  namespace: site
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: article }

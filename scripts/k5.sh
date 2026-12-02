@@ -43,7 +43,9 @@ deployer)
   echo "── 3/6 Prometheus et sondes"
   CONFSHA=$( { cat "$DIR/10-prometheus.yaml.tpl"; echo "$H $HC"; } | sha256sum | cut -c1-16)
   sed -e "s|__HOTE_CHAT__|$HC|g" -e "s|__HOTE__|$H|g" -e "s|__CONFIG_SHA__|$CONFSHA|" "$DIR/10-prometheus.yaml.tpl" | kubectl apply -f - >/dev/null || exit 1
-  kubectl apply -f "$DIR/20-blackbox.yaml" >/dev/null || exit 1
+  # blackbox ne relit pas sa configuration : si elle change, on redémarre ses pods (sinon l'ancienne reste en service, vu en prod)
+  sortie_bb=$(kubectl apply -f "$DIR/20-blackbox.yaml") || exit 1
+  if echo "$sortie_bb" | grep -q "configmap/[a-z-]* configured"; then kubectl -n monitoring rollout restart deploy/blackbox >/dev/null; fi
   attendre prometheus 240s || exit 1
   attendre blackbox 180s || exit 1
   echo "── 4/6 Grafana (anonyme en lecture seule)"

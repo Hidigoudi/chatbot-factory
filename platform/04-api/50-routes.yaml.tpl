@@ -26,6 +26,9 @@ spec:
             set:
               - { name: Strict-Transport-Security, value: "max-age=31536000" }
               - { name: X-Content-Type-Options, value: nosniff }
+            # En-têtes du moteur relayés par LiteLLM (llm_provider-*) : rien d'utile au client. Ses propres x-litellm-* sont
+            # coupés à la source (include_litellm_headers: false dans 30-litellm.yaml).
+            remove: [llm_provider-content-type, llm_provider-keep-alive, llm_provider-server, llm_provider-transfer-encoding, llm_provider-x-accel-buffering, x-process-time]
       backendRefs:
         - { name: litellm, port: 4000 }
 ---
@@ -94,19 +97,22 @@ spec:
           method: POST
         - path: { type: PathPrefix, value: /api/v1/evaluations }
           method: POST
+        # Audit du 02/12 : la liste des fonctions donne l'identifiant de l'administrateur (auteur du filtre), et
+        # /users/<id>/info donnait son e-mail, son rôle et sa dernière activité. On ferme la seconde, que l'interface d'un invité
+        # n'appelle jamais. Pas la première : refusée, l'interface n'envoyait plus aucun message (vu dans un navigateur, corrigé
+        # dans la minute). Les avatars (/users/<id>/profile/image) restent ouverts.
+        - path: { type: RegularExpression, value: "/api/v1/users/[0-9a-fA-F-]{36}/(info|active)/?" }
       filters:
         - type: ExtensionRef
           extensionRef: { group: gateway.envoyproxy.io, kind: HTTPRouteFilter, name: refus-public }
     # Liste blanche des écritures. En observant un vrai navigateur (arrivée, message, réponse), le chat n'écrit que deux choses :
-    # le message et le fuseau horaire. On y ajoute la fin de réponse et « arrêter la génération ».
+    # le message et le fuseau horaire (route à part, plus bas). On y ajoute la fin de réponse et « arrêter la génération ».
     - matches:
         - path: { type: Exact, value: /api/chat/completions }
           method: POST
         - path: { type: Exact, value: /api/chat/completed }
           method: POST
         - path: { type: PathPrefix, value: /api/tasks }
-          method: POST
-        - path: { type: Exact, value: /api/v1/auths/update/timezone }
           method: POST
       timeouts:
         request: 600s
@@ -117,6 +123,8 @@ spec:
               - { name: Strict-Transport-Security, value: "max-age=31536000" }
               - { name: X-Content-Type-Options, value: nosniff }
               - { name: Referrer-Policy, value: same-origin }
+            # Le chat relaie les en-têtes de LiteLLM sur les appels directs en streaming : ceux du moteur ne sortent pas.
+            remove: [llm_provider-content-type, llm_provider-keep-alive, llm_provider-server, llm_provider-transfer-encoding, llm_provider-x-accel-buffering, x-process-time]
       backendRefs:
         - { name: open-webui, port: 8080 }
     # Toute autre écriture est refusée par construction : la route générale plus bas n'accepte que GET et HEAD, donc une
@@ -146,6 +154,35 @@ spec:
               - { name: X-Frame-Options, value: SAMEORIGIN }          # anti-clickjacking
               # CSP minimale : l'interface a besoin de scripts et styles inline, on ne restreint que ce qui ne la casse pas.
               - { name: Content-Security-Policy, value: "frame-ancestors 'self'; base-uri 'self'; object-src 'none'" }
+            remove: [x-process-time]
+      backendRefs:
+        - { name: open-webui, port: 8080 }
+---
+# Le fuseau horaire, seule écriture du chat hors message : sur sa propre route, pour lui donner une limite de taille à sa
+# mesure (1 Kio, voir protection-fuseau dans 70-protection-globale.yaml). Dans la liste blanche générale, il acceptait 256 Kio,
+# stockés tels quels sur le compte (audit du 02/12). Le navigateur envoie {"timezone": "Europe/Paris"} : une trentaine d'octets.
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: chatbot-fuseau
+  namespace: llm
+spec:
+  parentRefs:
+    - { name: public, namespace: edge, sectionName: https }
+  hostnames: ["__HOTE__"]
+  rules:
+    - matches:
+        - path: { type: Exact, value: /api/v1/auths/update/timezone }
+          method: POST
+      timeouts:
+        request: 15s
+      filters:
+        - type: ResponseHeaderModifier
+          responseHeaderModifier:
+            set:
+              - { name: Strict-Transport-Security, value: "max-age=31536000" }
+              - { name: X-Content-Type-Options, value: nosniff }
+            remove: [x-process-time]
       backendRefs:
         - { name: open-webui, port: 8080 }
 ---

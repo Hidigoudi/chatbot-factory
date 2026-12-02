@@ -1,0 +1,20 @@
+# Deux classes de priorité NÉGATIVES, pour ce qui peut céder sa place. Le pool system est presque plein : si un de ses deux nœuds
+# tombe, tout ne tient pas sur l'autre. L'ordonnanceur évince alors ces pods-là pour replacer le chemin du chat (priorité 0).
+# Négatives plutôt qu'une classe « critique » positive : rien ici ne peut évincer un pod des autres espaces (passerelle, DNS).
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: lab-secondaire
+value: -100
+preemptionPolicy: Never
+globalDefault: false
+description: "Le petit modèle (palier rapide et repli) : sans lui, le 4B répond à sa place."
+---
+apiVersion: scheduling.k8s.io/v1
+kind: PriorityClass
+metadata:
+  name: lab-accessoire
+value: -200
+preemptionPolicy: Never
+globalDefault: false
+description: "Le modèle d'embeddings : le RAG est fermé au public."

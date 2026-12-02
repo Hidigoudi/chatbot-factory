@@ -67,7 +67,8 @@ resource "infomaniak_kaas" "cluster" {
   }
 }
 
-# min = max : pas d'autoscaling pour ce pool.
+# Un pool par entrée active de var.pools. min = max fixe sa taille (system : 2) ; min < max laisse l'autoscaler de
+# l'hébergeur ajouter un nœud quand un pod ne trouve pas de place (inference : 1 à 2).
 resource "infomaniak_kaas_instance_pool" "pool" {
   for_each = local.active_pools
 

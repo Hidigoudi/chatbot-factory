@@ -155,6 +155,11 @@ spec:
             matchLabels: { app: embeddings }
       ports:
         - { protocol: TCP, port: 8080 }
+    - to:                              # son Redis à lui (compteurs partagés entre ses deux instances), pas celui du chat
+        - podSelector:
+            matchLabels: { app: redis-litellm }
+      ports:
+        - { protocol: TCP, port: 6379 }
 ---
 # Open WebUI : appelé par Envoy, le service invité et la sonde blackbox (/health).
 # Sorties : LiteLLM, sa base et Redis. Jamais les modèles en direct.
@@ -247,5 +252,22 @@ spec:
     - from:
         - podSelector:
             matchLabels: { app: open-webui }
+      ports:
+        - { protocol: TCP, port: 6379 }
+---
+# Redis de LiteLLM : LiteLLM seulement, aucune sortie.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redis-litellm-entrees
+  namespace: llm
+spec:
+  podSelector:
+    matchLabels: { app: redis-litellm }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app: litellm }
       ports:
         - { protocol: TCP, port: 6379 }

@@ -16,6 +16,9 @@ data:
           preferred_ip_protocol: ip4
           follow_redirects: true
           valid_status_codes: []
+          # Agent explicite : le service invité reconnaît la sonde et ne lui crée PAS de compte. Sans cela, elle en créait
+          # un toutes les 10 s (constaté : 1 179 comptes en quatre heures, plus de la moitié du quota des vrais visiteurs).
+          headers: { User-Agent: "Blackbox Exporter" }
       # API sans clé.
       http_401:
         prober: http

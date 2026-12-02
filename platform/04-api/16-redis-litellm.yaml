@@ -1,0 +1,73 @@
+# K4 : un second Redis, réservé à LiteLLM (compteurs de quotas partagés entre ses deux instances).
+# À part de celui du chat : une brique compromise ne lit pas l'état de l'autre. Rien de durable n'y est stocké ;
+# s'il tombe, LiteLLM continue avec des compteurs locaux le temps qu'il revienne.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: redis-litellm
+  namespace: llm
+  labels: { app: redis-litellm }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: redis-litellm }
+  template:
+    metadata:
+      labels: { app: redis-litellm }
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        custom.kaas.infomaniak.cloud/workload: system
+      securityContext:                   # utilisateur redis de l'image alpine : 999, groupe 1000
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: redis-litellm
+          # redis:7-alpine (7.4.12, image du 09/11/2026), digest de l'index multi-arch.
+          image: redis@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
+          env:
+            - name: REDIS_PASSWORD
+              valueFrom: { secretKeyRef: { name: litellm, key: redis-password } }
+            - name: REDISCLI_AUTH              # lu par redis-cli (la sonde) : pas de mot de passe en ligne de commande
+              valueFrom: { secretKeyRef: { name: litellm, key: redis-password } }
+          # Pas de mot de passe en argument, il serait visible dans la liste des processus (relevé à la relecture) :
+          # il va dans un fichier de config en 600, puis exec remplace le shell par redis-server.
+          command: ["sh", "-c"]
+          args:
+            - |
+              umask 077
+              printf 'requirepass %s\nsave ""\nappendonly no\nmaxmemory 64mb\nmaxmemory-policy allkeys-lru\ndir /data\n' "$REDIS_PASSWORD" > /data/redis.conf
+              exec redis-server /data/redis.conf
+          ports:
+            - { name: redis, containerPort: 6379 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: donnees, mountPath: /data }
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { memory: 128Mi }
+          readinessProbe:
+            exec: { command: ["sh", "-c", "redis-cli ping | grep -q PONG"] }   # authentifié par REDISCLI_AUTH
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: { port: redis }
+            periodSeconds: 20
+      volumes:
+        - { name: donnees, emptyDir: { sizeLimit: 64Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: redis-litellm
+  namespace: llm
+  labels: { app: redis-litellm }
+spec:
+  selector: { app: redis-litellm }
+  ports:
+    - { name: redis, port: 6379, targetPort: redis }

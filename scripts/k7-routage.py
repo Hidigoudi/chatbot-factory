@@ -15,15 +15,17 @@ import urllib.request
 ADMIN = os.environ["K7_ADMIN"].rstrip("/")
 MASTER = os.environ["LITELLM_KEY"]
 echecs = 0
-ENTETES = {}   # en-têtes de la dernière réponse, où le routeur note sa décision
+# Le palier choisi par le routeur se lit dans le journal de LiteLLM : les en-têtes x-litellm-* (où il le notait aussi)
+# ne sortent plus du proxy (include_litellm_headers: false), car le chat les renvoyait aux visiteurs.
+PALIER_DEPLOIEMENT = {"qwen3-0.6b": "SIMPLE", "qwen3-4b": "MEDIUM", "qwen3-4b-effort-192": "COMPLEX", "qwen3-4b-reflexion": "REASONING"}
+DEPLOIEMENTS = {}   # model_id (empreinte de la déclaration) → model_name
 
 
 def appel(chemin, corps, cle, delai=400):
-    requete = urllib.request.Request(ADMIN + chemin, data=json.dumps(corps).encode(), method="POST",
+    requete = urllib.request.Request(ADMIN + chemin, data=json.dumps(corps).encode() if corps is not None else None, method="POST" if corps is not None else "GET",
                                      headers={"Authorization": "Bearer " + cle, "Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(requete, timeout=delai) as r:
-            ENTETES.clear(); ENTETES.update({k.lower(): v for k, v in r.headers.items()})
             return r.status, json.loads(r.read())
     except urllib.error.HTTPError as e:
         try:
@@ -60,8 +62,24 @@ def question(modele, texte, extra=None, max_tokens=500):
     contenu = (m.get("content") or "").strip()
     raison = m.get("reasoning_content") or ""
     pense = bool(raison) or "<think>" in contenu or contenu.lower().startswith(("okay,", "let me", "hmm,"))
-    return {"code": 200, "palier": ENTETES.get("x-litellm-complexity-router-tier"), "score": ENTETES.get("x-litellm-complexity-router-score"), "modele": rep.get("model"), "jetons": rep.get("usage", {}).get("completion_tokens"), "duree": duree,
+    return {"code": 200, "id": rep.get("id"), "palier": None, "modele": rep.get("model"), "jetons": rep.get("usage", {}).get("completion_tokens"), "duree": duree,
             "pense": pense, "texte": contenu.replace("\n", " ")[:60]}
+
+
+def paliers(resultats):
+    """Complète r["palier"] depuis le journal de LiteLLM (écrit par lots, toutes les ~10 s)."""
+    if not DEPLOIEMENTS:
+        _, info = appel("/model/info", None, MASTER)
+        DEPLOIEMENTS.update({m["model_info"]["id"]: m["model_name"] for m in info.get("data", [])})
+    attente, limite = [r for r in resultats if r["code"] == 200 and r.get("id")], time.time() + 120
+    while attente and time.time() < limite:
+        time.sleep(5)
+        for r in list(attente):
+            code, journal = appel("/spend/logs?request_id=" + r["id"], None, MASTER)
+            if code == 200 and journal:
+                entree = journal[0] if isinstance(journal, list) else journal
+                r["palier"] = PALIER_DEPLOIEMENT.get(DEPLOIEMENTS.get(entree.get("model_id")), "?")
+                attente.remove(r)
 
 
 def ligne(r):
@@ -84,10 +102,11 @@ TABLE = [
     ("Démontre que la racine carrée de 2 est irrationnelle, étape par étape.", "REASONING", True),
 ]
 PALIER_MODELE = {"SIMPLE": "qwen3-0.6b (rapide)", "MEDIUM": "qwen3-4b", "COMPLEX": "qwen3-4b + réflexion 192", "REASONING": "qwen3-4b + réflexion 512"}
-for texte, attendu, strict in TABLE:
-    r = question("auto", texte, max_tokens=1)
+reponses = [question("auto", texte, max_tokens=1) for texte, _, _ in TABLE]
+paliers(reponses)
+for (texte, attendu, strict), r in zip(TABLE, reponses):
     obtenu = r.get("palier") if r["code"] == 200 else "HTTP %s" % r["code"]
-    info = "palier %s, score %s → %s" % (obtenu, r.get("score"), PALIER_MODELE.get(obtenu, "?"))
+    info = "palier %s → %s" % (obtenu, PALIER_MODELE.get(obtenu, "?"))
     if strict:
         verifier("« %s » → %s" % (texte[:62], attendu), obtenu == attendu, info)
     else:
@@ -103,10 +122,9 @@ cas = [
     ("du code + analyse", "Écris une fonction Python qui trie une liste de dictionnaires par clé.", "COMPLEX", True),
     ("un raisonnement demandé", "Analyse étape par étape les avantages et inconvénients du télétravail, et justifie ta recommandation.", "REASONING", True),
 ]
-resultats = {}
-for nom, texte, attendu, reflexion in cas:
-    r = question("auto", texte, max_tokens=800 if reflexion else 200)
-    resultats[nom] = r
+reponses = [question("auto", texte, max_tokens=800 if reflexion else 200) for _, texte, _, reflexion in cas]
+paliers(reponses)
+for (nom, texte, attendu, reflexion), r in zip(cas, reponses):
     print("  %-26s %s" % (nom, ligne(r)))
     verifier("%s : palier %s%s" % (nom, attendu, " avec réflexion" if reflexion else ", sans réflexion"),
              r["code"] == 200 and r["palier"] == attendu and (r["pense"] == reflexion), "")
@@ -132,12 +150,8 @@ abus3 = question("auto", "Bonjour !", {"model": "auto", "chat_template_kwargs": 
 print("  %-40s %s" % ("auto « Bonjour » + effort imposé", ligne(abus3)))
 verifier("via « auto », le client NE peut PAS imposer de réflexion non plus", abus3["code"] == 200 and abus3["jetons"] < 80, "%s jetons" % abus3.get("jetons"))
 
-print("── 4. Plafond de longueur : le serveur coupe une réponse démesurée, quoi que demande le client")
-longue = question("qwen3-0.6b", "Écris une histoire très très longue, d'au moins 5000 mots, sur un dragon qui apprend à programmer.", max_tokens=3000)
-print("  %-40s %s" % ("qwen3-0.6b, max_tokens=3000 demandé", ligne(longue)))
-verifier("une réponse ne dépasse pas 1024 jetons (plafond du serveur, --n-predict)", longue["code"] == 200 and longue["jetons"] <= 1030, "%s jetons en %.0f s" % (longue.get("jetons"), longue["duree"]))
+# Pas d'essai de plafond de longueur ici : l'API n'en a pas. « --n-predict 1024 » n'est qu'une valeur par défaut du moteur, un
+# max_tokens envoyé par le client l'emporte (mesuré : 3 000 jetons demandés, 3 000 obtenus). Les clés d'API ne sont données qu'à
+# des usages de confiance ; le plafond des visiteurs (1 024 jetons) est posé par le filtre du chat, et testé par k4-tests.py.
 
-appel("/key/delete", {"keys": [cle]}, MASTER)
-print()
-print("Résultat : %s" % ("tout est conforme ✅" if not echecs else "%d écart(s) ❌" % echecs))
-sys.exit(1 if echecs else 0)
+appel("/key/delete", {"keys": [cle]}, MASTER); print("\nRésultat : %s" % ("conforme ✅" if not echecs else "%d écart(s) ❌" % echecs)); sys.exit(1 if echecs else 0)

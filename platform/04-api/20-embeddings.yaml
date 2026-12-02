@@ -19,8 +19,9 @@ spec:
       labels: { app: embeddings }
     spec:
       automountServiceAccountToken: false
+      priorityClassName: lab-accessoire      # le RAG est fermé au public : premier à céder sa place si un nœud manque
       nodeSelector:
-        custom.kaas.infomaniak.cloud/workload: system
+        custom.kaas.infomaniak.cloud/workload: inference   # avec les autres modèles, dans la marge d'une copie du 4B
       terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
@@ -93,7 +94,7 @@ spec:
             - { name: modeles, mountPath: /models, readOnly: true }
             - { name: tmp, mountPath: /tmp }
           resources:
-            requests: { cpu: "1", memory: 1536Mi }
+            requests: { cpu: 300m, memory: 1536Mi }   # peu de CPU garanti : le 4B voisin passe d'abord
             limits: { memory: 2Gi }
           startupProbe:
             httpGet: { path: /health, port: http }

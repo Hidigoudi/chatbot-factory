@@ -119,9 +119,26 @@ code, _ = http("POST", PUB + "/status/api/datasources/proxy/uid/prometheus/api/v
 verifier("l'API d'administration de Prometheus est inaccessible (suppression de séries)", code not in (200, 204), "HTTP %s" % code)
 
 for chemin, methode in (("/status/metrics", "GET"), ("/status/api/datasources/proxy/uid/prometheus/api/v1/status/config", "GET"),
-                        ("/status/api/short-urls", "POST"), ("/status/api/playlists", "POST")):
+                        ("/status/api/short-urls", "POST"), ("/status/api/playlists", "POST"),
+                        # seconde revue : version, relais « resources » vers Prometheus (adresses des pods, règles), liens courts
+                        ("/status/version", "GET"), ("/status/api/datasources/uid/prometheus/resources/api/v1/label/instance/values", "GET"),
+                        ("/status/api/datasources", "GET"), ("/status/goto/x", "GET"), ("/status/apis/shorturl.grafana.app/v1beta1/namespaces/default/shorturls", "GET")):
     code, _ = http(methode, PUB + chemin, {} if methode == "POST" else None)
     verifier("fermé au public : %s %s" % (methode, chemin.replace("/status", "", 1)), code in (401, 403, 404), "HTTP %s" % code)
+# Seconde revue : un anonyme pouvait ÉCRIRE par les API « /apis/… » de Grafana (201 obtenu). La passerelle ne laisse plus passer
+# que deux écritures nommées ; toute autre méthode que GET/HEAD est refusée avant d'atteindre Grafana.
+for nom, methode, chemin, corps in (
+        ("créer un objet par /apis/ (exemple)", "POST", "/status/apis/example.grafana.app/v1alpha1/namespaces/default/examples",
+         {"apiVersion": "example.grafana.app/v1alpha1", "kind": "Example", "metadata": {"name": "essai-k5"}, "spec": {"firstField": "x", "secondField": 1}}),
+        ("créer un lien court par /apis/", "POST", "/status/apis/shorturl.grafana.app/v1beta1/namespaces/default/shorturls",
+         {"apiVersion": "shorturl.grafana.app/v1beta1", "kind": "ShortURL", "metadata": {"generateName": "essai-"}, "spec": {"path": "d/statut/x"}}),
+        ("écrire dans un tableau par /apis/", "PUT", "/status/apis/dashboard.grafana.app/v2/namespaces/default/dashboards/statut", {}),
+        ("supprimer par /apis/", "DELETE", "/status/apis/dashboard.grafana.app/v2/namespaces/default/dashboards/statut", None),
+        ("pousser des métriques de navigateur", "POST", "/status/api/frontend-metrics", {"events": []})):
+    code, _ = http(methode, PUB + chemin, corps)
+    verifier("anonyme : " + nom + " est refusé à la passerelle", code in (403, 404), "HTTP %s" % code)
+code, _ = http("GET", PUB + "/status/apis/dashboard.grafana.app/v2/namespaces/default/dashboards/statut/dto")
+verifier("la lecture du tableau de bord reste possible", code == 200, "HTTP %s" % code)
 
 print("── 4. Aucune donnée personnelle n'est interrogeable (l'API de Grafana reste ouverte aux anonymes)")
 for etiquette in ("client_ip", "user_email", "user_agent", "end_user", "hashed_api_key", "api_key_alias", "user", "team"):

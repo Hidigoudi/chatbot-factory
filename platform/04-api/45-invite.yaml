@@ -25,6 +25,12 @@ data:
     import urllib.error
     import urllib.request
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import signal
+    import sys
+
+    # PID 1 dans son conteneur : sans gestionnaire, SIGTERM est ignoré et le pod attend toute sa période de grâce
+    # (90 s pour LiteLLM) avant d'être tué, en état « Error ».
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 
     WEBUI = os.environ.get("WEBUI_URL", "http://open-webui:8080")
     MAX_MINUTE = int(os.environ.get("MAX_PAR_MINUTE", "20"))     # créations de comptes, par réplique
@@ -130,7 +136,7 @@ data:
             self.envoyer(503, PAGE_OCCUPE % (titre, titre, texte), supplements=[("Retry-After", str(attente))])
 
         def accueil(self, page="/"):
-            if self.headers.get("User-Agent", "").startswith("Blackbox Exporter"):
+            if self.headers.get("User-Agent", "").lower().replace("_", " ").startswith("blackbox exporter") or self.command == "HEAD":
                 # La sonde blackbox ne doit pas créer un compte à chaque passage : on vérifie seulement la chaîne jusqu'à Open WebUI.
                 try:
                     ok = appel("GET", "/health")[0] == 200
@@ -217,6 +223,16 @@ spec:
       automountServiceAccountToken: false
       nodeSelector:
         custom.kaas.infomaniak.cloud/workload: system
+      # Une instance par nœud. Compté par révision (pod-template-hash), donc encore vrai après une mise à jour.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector: { matchLabels: { app: invite } }
+          matchLabelKeys: [pod-template-hash]
+      tolerations:                       # nœud perdu : pod remplacé après 30 s au lieu des 5 minutes par défaut
+        - { key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+        - { key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
       securityContext:
         runAsNonRoot: true
         runAsUser: 65534
@@ -234,6 +250,8 @@ spec:
             - { name: PYTHONDONTWRITEBYTECODE, value: "1" }
           ports:
             - { name: http, containerPort: 8081 }
+          lifecycle:
+            preStop: { sleep: { seconds: 5 } }       # le temps que la passerelle retire le pod avant son arrêt
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -263,3 +281,13 @@ spec:
   selector: { app: invite }
   ports:
     - { name: http, port: 8081, targetPort: http }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: invite
+  namespace: llm
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: invite }

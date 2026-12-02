@@ -1,8 +1,10 @@
 # Un quota par namespace. Les NetworkPolicy et les pools isolent déjà, mais rien n'empêchait une brique de réserver toute la
 # mémoire du cluster (erreur de config, scale de trop).
 # 0 load balancer et 0 volume : ils se paient à l'heure, une erreur ne peut plus en créer ici (le seul LB est dans edge).
-# Mesuré : llm réserve ≈ 3,4 vCPU et 8 Gio hors modèle principal, chaque copie du 4B 3 vCPU et 9 Gio.
-# Les plafonds laissent passer 3 copies du 4B plus le pod en surplus d'une mise à jour progressive.
+# Mesuré le 02/12 : llm réserve 8 vCPU et 27,75 Gio (dont 2 × 9 Gio pour les copies du 4B), sur 15,7 vCPU et 36 Gio
+# allouables dans tout le cluster (2 nœuds de 5,5 Gio, 2 de 12,5 Gio). Plafond à 30 Gio : la marge d'une mise à jour
+# progressive (embeddings et invité démarrent leur remplaçant avant d'arrêter l'ancien), pas plus. Une troisième copie du 4B
+# serait refusée ici, et n'aurait de toute façon pas de nœud : le pool d'inférence est plafonné à 2 machines.
 apiVersion: v1
 kind: ResourceQuota
 metadata:
@@ -10,9 +12,9 @@ metadata:
   namespace: llm
 spec:
   hard:
-    requests.cpu: "16"
-    requests.memory: 40Gi
-    limits.memory: 56Gi
+    requests.cpu: "12"
+    requests.memory: 30Gi
+    limits.memory: 40Gi
     pods: "30"
     services.loadbalancers: "0"
     services.nodeports: "0"

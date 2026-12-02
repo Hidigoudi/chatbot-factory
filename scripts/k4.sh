@@ -39,23 +39,23 @@ ouvrir_admin() { # tunnel local : l'admin de LiteLLM n'est pas exposée
 generer_cle() { # $1 = corps JSON ; clé sur stdout
   LITELLM_KEY="$(valeur_secret litellm master-key)" python3 -I "$HERE/litellm-api.py" "$ADMIN_URL" /key/generate key <<<"$1"
 }
-corps_cle_webui() { # chat : débit et simultanéité plafonnés, pas d'embeddings
-  printf '{"key_alias":"open-webui-chat-%s","models":["auto","qwen3-0.6b","qwen3-4b","qwen3-4b-reflexion"],"rpm_limit":%s,"tpm_limit":%s,"max_parallel_requests":%s,"metadata":{"usage":"chatbot public"}}' \
-    "$(date +%Y%m%d-%H%M%S)" "${K4_RPM:-240}" "${K4_TPM:-400000}" "${K4_PARALLEL:-10}"   # 10 = 2 copies du 4B x 4 + le 0,6B x 2 : pas de file cachée
+assurer_secret_webui() { # crée ce qui manque, ne change jamais une valeur existante ; code 10 si une clé d'API a été générée
+  # Les deux clés virtuelles ne sont plus demandées à LiteLLM : leur valeur est tirée ici, et le réconciliateur du pod LiteLLM
+  # (platform/04-api/30-litellm.yaml) les enregistre avec leurs limites. Une base perdue les retrouve donc toute seule.
+  local champ v neuves=0 ajoutes=""
+  kubectl -n $NS get secret open-webui >/dev/null 2>&1 || kubectl -n $NS create secret generic open-webui >/dev/null || return 1
+  for champ in secret-key admin-password api-key embeddings-key; do
+    [ -n "$(valeur_secret open-webui $champ)" ] && continue
+    case $champ in api-key|embeddings-key) v="sk-$(openssl rand -hex 24)"; neuves=1 ;; admin-password) v=$(openssl rand -hex 12) ;; *) v=$(openssl rand -hex 24) ;; esac
+    printf '{"data":{"%s":"%s"}}' "$champ" "$(printf %s "$v" | base64 -w0)" | kubectl -n $NS patch secret open-webui --type merge --patch-file /dev/stdin >/dev/null || return 1
+    ajoutes="$ajoutes $champ"
+  done
+  [ -n "$ajoutes" ] && echo "  ✅ secret open-webui : valeurs générées, non affichées ($ajoutes )" || echo "  ↺ secret open-webui déjà complet (conservé)"
+  [ "$neuves" = 1 ] && return 10; return 0
 }
-corps_cle_embeddings() { # clé à part : qwen3-embedding n'apparaît pas dans le chat
-  printf '{"key_alias":"open-webui-embeddings-%s","models":["qwen3-embedding"],"rpm_limit":120,"tpm_limit":400000,"max_parallel_requests":4,"metadata":{"usage":"RAG"}}' "$(date +%Y%m%d-%H%M%S)"
-}
-ecrire_secret_webui() { # clés neuves ; garde mot de passe et clé de session
-  local sk ap cle cle_emb
-  sk=$(valeur_secret open-webui secret-key); ap=$(valeur_secret open-webui admin-password)
-  [ -n "$sk" ] || sk=$(openssl rand -hex 24)
-  [ -n "$ap" ] || ap=$(openssl rand -hex 12)
-  cle=$(generer_cle "$(corps_cle_webui)") || { echo "❌ la clé de chat n'a pas pu être créée"; return 1; }
-  cle_emb=$(generer_cle "$(corps_cle_embeddings)") || { echo "❌ la clé d'embeddings n'a pas pu être créée"; return 1; }
-  kubectl -n $NS delete secret open-webui --ignore-not-found >/dev/null
-  { echo "secret-key=$sk"; echo "admin-password=$ap"; echo "api-key=$cle"; echo "embeddings-key=$cle_emb"; } | kubectl -n $NS create secret generic open-webui --from-env-file=/dev/stdin >/dev/null \
-    && echo "  ✅ secret open-webui écrit (deux clés virtuelles neuves : chat et embeddings, non affichées)"
+attendre_cles() { # le réconciliateur de LiteLLM enregistre les clés en moins d'une minute
+  for _ in $(seq 60); do [ "$(code_cle_webui)" = 200 ] && { echo "  ✅ LiteLLM accepte les deux clés du chat (enregistrées par son réconciliateur)"; return 0; }; sleep 3; done
+  echo "  ❌ LiteLLM n'accepte pas les clés du chat après 3 minutes :"; kubectl -n $NS logs deploy/litellm -c cles --tail=5 2>&1 | sed 's/^/     /'; return 1
 }
 code_cle_webui() { # 200 si les clés sont valides et voient « auto » sans les embeddings
   local k; k=$(valeur_secret open-webui api-key); [ -n "$k" ] && [ -n "$(valeur_secret open-webui embeddings-key)" ] || { echo 000; return; }
@@ -114,14 +114,20 @@ deployer)
     printf '{"data":{"postgres-admin-password":"%s"}}' "$(openssl rand -hex 24 | tr -d '\n' | base64 -w0)" \
       | kubectl -n $NS patch secret etat --type merge --patch-file /dev/stdin >/dev/null && echo "  ✅ mot de passe d'administration PostgreSQL ajouté (secret etat)"
   fi
+  if ! kubectl -n $NS get secret litellm -o jsonpath='{.data.redis-password}' 2>/dev/null | grep -q .; then
+    printf '{"data":{"redis-password":"%s"}}' "$(openssl rand -hex 24 | tr -d '\n' | base64 -w0)" \
+      | kubectl -n $NS patch secret litellm --type merge --patch-file /dev/stdin >/dev/null && echo "  ✅ mot de passe du Redis de LiteLLM ajouté (secret litellm)"
+  fi
+  CLE_NEUVE=0; assurer_secret_webui; case $? in 0) ;; 10) CLE_NEUVE=1 ;; *) exit 1 ;; esac
 
   echo "── 3/7 L'état (PostgreSQL + pgvector, Redis) et le modèle d'embeddings"
   PG_AVANT=$(kubectl -n $NS get pod -l app=postgres -o jsonpath='{.items[0].metadata.uid}' 2>/dev/null)
-  kubectl apply -f "$DIR/10-postgres.yaml" -f "$DIR/15-redis.yaml" -f "$DIR/20-embeddings.yaml" || exit 1
+  kubectl apply -f "$DIR/10-postgres.yaml" -f "$DIR/15-redis.yaml" -f "$DIR/16-redis-litellm.yaml" -f "$DIR/20-embeddings.yaml" || exit 1
   attendre postgres 240s || exit 1
   PG_APRES=$(kubectl -n $NS get pod -l app=postgres --field-selector=status.phase=Running -o jsonpath='{.items[0].metadata.uid}' 2>/dev/null)
   BASE_NEUVE=0; [ -n "$PG_AVANT" ] && [ "$PG_AVANT" != "$PG_APRES" ] && BASE_NEUVE=1   # nouveau pod postgres = base vide (pas de volume)
   attendre redis 120s || exit 1
+  attendre redis-litellm 120s || exit 1
   attendre embeddings 420s || exit 1
 
   echo "── 4/7 LiteLLM (la porte d'entrée de l'API)"
@@ -133,14 +139,9 @@ deployer)
   fi
   attendre litellm 420s || exit 1
 
-  echo "── 5/7 Clé virtuelle d'Open WebUI (limitée en débit, en simultanéité, aux deux modèles utiles)"
+  echo "── 5/7 Clés virtuelles du chat (limitées en débit, en simultanéité, aux modèles utiles)"
   ouvrir_admin || exit 1
-  CLE_NEUVE=0
-  if kubectl -n $NS get secret open-webui >/dev/null 2>&1 && [ "$(code_cle_webui)" = 200 ]; then echo "  ↺ la clé d'Open WebUI existe et LiteLLM l'accepte (conservée)"
-  else
-    kubectl -n $NS get secret open-webui >/dev/null 2>&1 && echo "  ↻ la clé d'Open WebUI n'est plus acceptée (base de LiteLLM recréée ?) : nouvelle clé"
-    ecrire_secret_webui || exit 1; CLE_NEUVE=1
-  fi
+  attendre_cles || exit 1
 
   echo "── 6/7 Open WebUI (le chatbot) et le service « invité » (arrivée directe sur le chat)"
   # Incident : sur une base neuve, Open WebUI fait admin le premier compte créé. Le service invité était resté ouvert
@@ -280,12 +281,15 @@ except Exception: print('bloqué')" "$2" "$3" 2>/dev/null | tail -1; }
   verdict "intrus → Open WebUI (:8080)"                                    bloqué  "$(curl_intrus http://open-webui.llm.svc.cluster.local:8080/health)"
   verdict "intrus → PostgreSQL (:5432)"                                    bloqué  "$(curl_intrus telnet://postgres.llm.svc.cluster.local:5432)"
   verdict "intrus → Redis (:6379)"                                         bloqué  "$(curl_intrus telnet://redis.llm.svc.cluster.local:6379)"
+  verdict "intrus → Redis de LiteLLM (:6379)"                              bloqué  "$(curl_intrus telnet://redis-litellm.llm.svc.cluster.local:6379)"
   echo "── Entre pods de « llm » (chacun n'a que les flux utiles) :"
   verdict "Open WebUI → LiteLLM (flux légitime)"                           ouvert  "$(tcp_depuis open-webui litellm 4000)"
   verdict "Open WebUI → modèle de chat DIRECTEMENT (doit passer par LiteLLM)" bloqué "$(tcp_depuis open-webui llama-4b 8080)"
   verdict "Open WebUI → PostgreSQL (SA base « openwebui », flux légitime)"  ouvert  "$(tcp_depuis open-webui postgres 5432)"
   verdict "Open WebUI → Redis (coordination, flux légitime)"                ouvert  "$(tcp_depuis open-webui redis 6379)"
-  verdict "LiteLLM → Redis (il n'en a pas besoin)"                          bloqué  "$(tcp_depuis litellm redis 6379)"
+  verdict "LiteLLM → Redis du chat (ce n'est pas le sien)"                  bloqué  "$(tcp_depuis litellm redis 6379)"
+  verdict "LiteLLM → son Redis (compteurs partagés, flux légitime)"         ouvert  "$(tcp_depuis litellm redis-litellm 6379)"
+  verdict "Open WebUI → Redis de LiteLLM (ce n'est pas le sien)"            bloqué  "$(tcp_depuis open-webui redis-litellm 6379)"
   verdict "LiteLLM → PostgreSQL (flux légitime)"                           ouvert  "$(tcp_depuis litellm postgres 5432)"
   verdict "LiteLLM → modèle de chat (flux légitime)"                       ouvert  "$(tcp_depuis litellm llama-4b 8080)"
   verdict "LiteLLM → Internet (exfiltration impossible)"                   bloqué  "$(tcp_depuis litellm example.com 443)"
@@ -313,9 +317,17 @@ routage)
   ;;
 
 cles)
+  # Rotation : nouvelles valeurs, LiteLLM les enregistre (redémarrage une instance à la fois), Open WebUI les lit, puis les anciennes sont supprimées.
   ouvrir_admin || exit 1
-  ecrire_secret_webui || exit 1
-  kubectl -n $NS rollout restart deploy/open-webui >/dev/null && attendre open-webui 300s
+  ANCIENNES=$(printf '{"keys":["%s","%s"]}' "$(valeur_secret open-webui api-key)" "$(valeur_secret open-webui embeddings-key)")
+  for champ in api-key embeddings-key; do
+    printf '{"data":{"%s":"%s"}}' "$champ" "$(printf 'sk-%s' "$(openssl rand -hex 24)" | base64 -w0)" | kubectl -n $NS patch secret open-webui --type merge --patch-file /dev/stdin >/dev/null || exit 1
+  done
+  echo "  ✅ deux nouvelles valeurs générées (non affichées)"
+  kubectl -n $NS rollout restart deploy/litellm >/dev/null && attendre litellm 420s || exit 1
+  attendre_cles || exit 1
+  kubectl -n $NS rollout restart deploy/open-webui >/dev/null && attendre open-webui 600s || exit 1
+  LITELLM_KEY="$(valeur_secret litellm master-key)" python3 -I "$HERE/litellm-api.py" "$ADMIN_URL" /key/delete >/dev/null <<<"$ANCIENNES" && echo "  ✅ anciennes clés supprimées"
   ;;
 
 fermer)
@@ -340,10 +352,10 @@ identifiants)
 retirer)
   H=$(hote)
   kubectl -n $NS delete httproute api chatbot redirection-https --ignore-not-found
-  kubectl -n $NS delete deploy open-webui litellm postgres redis embeddings invite --ignore-not-found
-  kubectl -n $NS delete svc open-webui litellm postgres redis embeddings invite --ignore-not-found
-  kubectl -n $NS delete pdb open-webui --ignore-not-found
-  kubectl -n $NS delete configmap litellm-config invite-script open-webui-reconcile --ignore-not-found
+  kubectl -n $NS delete deploy open-webui litellm postgres redis redis-litellm embeddings invite --ignore-not-found
+  kubectl -n $NS delete svc open-webui litellm litellm-pods postgres redis redis-litellm embeddings invite --ignore-not-found
+  kubectl -n $NS delete pdb open-webui litellm invite --ignore-not-found
+  kubectl -n $NS delete configmap litellm-config litellm-cles invite-script open-webui-reconcile --ignore-not-found
   kubectl -n $NS delete secret open-webui litellm etat --ignore-not-found
   kubectl -n $NS delete networkpolicy --all
   kubectl -n $NS delete backendtrafficpolicy --all --ignore-not-found

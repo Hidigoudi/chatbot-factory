@@ -34,6 +34,20 @@ def etat(titre, expr, x, y, w=4, h=4, descr=""):
     }
 
 
+def copies(titre, expr, attendu, x, y, w=4, h=4, descr=""):
+    """Tuile « n / attendu » pour une brique en plusieurs exemplaires : verte au complet, orange s'il en manque, rouge à zéro."""
+    return {
+        "id": prochain(), "type": "stat", "title": titre, "description": descr, "datasource": DS,
+        "gridPos": {"x": x, "y": y, "w": w, "h": h},
+        "targets": [{"refId": "A", "expr": "count(%s == 1) or vector(0)" % expr, "instant": True}],
+        "fieldConfig": {"defaults": {
+            "noValue": "—", "unit": "suffix: / %d" % attendu,
+            "thresholds": {"mode": "absolute", "steps": [{"color": "red", "value": None}, {"color": "orange", "value": 1}, {"color": "green", "value": attendu}]}}, "overrides": []},
+        "options": {"colorMode": "background", "graphMode": "none", "textMode": "value", "justifyMode": "center",
+                    "reduceOptions": {"calcs": ["lastNotNull"], "fields": "", "values": False}},
+    }
+
+
 def chiffre(titre, expr, x, y, w=4, h=4, unite="short", decimales=None, seuils=None, descr=""):
     pas = seuils or [{"color": "green", "value": None}]
     d = {"unit": unite, "noValue": "—", "thresholds": {"mode": "absolute", "steps": pas}}
@@ -95,10 +109,10 @@ def construire():
     p.append(etat("Chat", 'probe_success{sonde="chatbot"}', 0, y, 3, descr="Sonde HTTPS vers l'adresse publique du chat, certificat vérifié."))
     p.append(etat("API", 'probe_success{sonde="api"}', 3, y, 3, descr="Sans clé, l'API doit répondre 401 : elle est vivante et verrouillée."))
     p.append(etat("Article", 'probe_success{sonde="article"}', 6, y, 3, descr="Sonde HTTPS vers la page de l'article."))
-    p.append(etat("Modèle 4B", 'up{job="llama",modele="qwen3-4b"}', 9, y, 3, descr="Le modèle principal (Qwen3-4B) répond à Prometheus."))
+    p.append(copies("Modèle 4B (copies)", 'up{job="llama",modele="qwen3-4b"}', 2, 9, y, 3, descr="Le modèle principal tourne en deux copies, une par machine. Avec une seule, le service continue, moitié moins vite."))
     p.append(etat("Modèle 0,6B", 'up{job="llama",modele="qwen3-0.6b"}', 12, y, 3, descr="Le modèle rapide (Qwen3-0.6B) répond à Prometheus."))
     p.append(etat("Embeddings", 'up{job="embeddings"}', 15, y, 3, descr="Le modèle qui transforme les textes en vecteurs (recherche dans les documents)."))
-    p.append(etat("Passerelle (LiteLLM)", 'up{job="litellm"}', 18, y, 3, descr="La passerelle qui contrôle les clés, les quotas et le routage entre les modèles."))
+    p.append(copies("Passerelle (instances)", 'up{job="litellm"}', 2, 18, y, 3, descr="La passerelle d'API (clés, quotas, routage entre les modèles) tourne en deux instances. Avec une seule, le service continue."))
     p.append(etat("Supervision", 'up{job="prometheus"}', 21, y, 3, descr="Prometheus, qui collecte ces mesures, se surveille lui-même."))
     y += 4
     # Ligne 2 : chiffres clés
@@ -112,11 +126,11 @@ def construire():
                      seuils=[{"color": "red", "value": None}, {"color": "orange", "value": 99}, {"color": "green", "value": 99.9}],
                      descr="Part des sondes réussies depuis le démarrage de la supervision (48 heures au plus)."))
     p.append(chiffre("Générations en cours", "sum(llamacpp:requests_processing)", 12, y,
-                     descr="Réponses en cours de génération, tous modèles confondus (2 emplacements par modèle)."))
+                     descr="Réponses en cours de génération, tous modèles confondus (10 emplacements en tout : 2 copies du 4B × 4, et 2 pour le 0,6B)."))
     p.append(chiffre("Requêtes en attente", "sum(llamacpp:requests_deferred)", 16, y,
                      seuils=[{"color": "green", "value": None}, {"color": "orange", "value": 2}, {"color": "red", "value": 5}],
                      descr="Requêtes qui attendent qu'un emplacement de calcul se libère."))
-    p.append(chiffre("Requêtes API en cours", "litellm_in_flight_requests", 20, y, descr="Requêtes que la passerelle traite en ce moment."))
+    p.append(chiffre("Requêtes API en cours", "sum(litellm_in_flight_requests)", 20, y, descr="Requêtes que la passerelle traite en ce moment."))
     y += 4
     # Courbes : modèles
     p.append(courbe("Vitesse de génération (jetons/s)", [("avg by (modele) (llamacpp:predicted_tokens_seconds)", "{{modele}}")], 0, y, unite="short",

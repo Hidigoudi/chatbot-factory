@@ -11,6 +11,9 @@ data:
     model_list:
       # L'effort (réflexion) est fixé ici, par modèle ; additional_drop_params écarte ce que le client envoie à ce sujet.
       # Constaté le 02/12 : sans ça, un client pouvait forcer la réflexion et consommer 30 fois plus de CPU.
+      # Sont aussi écartés les paramètres qui contournent les plafonds : n (plusieurs réponses, donc plusieurs places du
+      # moteur), n_predict (llama.cpp le préfère à max_tokens : 3 000 jetons obtenus avec max_tokens 1), id_slot, grammar…
+      # Le filtre du chat les retire déjà pour les visiteurs ; ceci vaut pour toute autre clé.
       # Chat standard, sans réflexion.
       - model_name: qwen3-4b
         litellm_params:
@@ -18,15 +21,15 @@ data:
           api_base: http://llama-4b:8080/v1
           api_key: "sans-cle"
           extra_body: { chat_template_kwargs: { enable_thinking: false } }
-          additional_drop_params: [chat_template_kwargs, thinking_budget_tokens, reasoning_effort]
-      # Modèle rapide (0,64 Go, pool « system ») : moins bon, environ 3 fois plus rapide.
+          additional_drop_params: [chat_template_kwargs, thinking_budget_tokens, reasoning_effort, n, n_predict, n_probs, n_keep, id_slot, samplers, grammar, json_schema, response_format, logit_bias, ignore_eos, t_max_predict_ms]
+      # Modèle rapide (0,6 milliard de paramètres) : moins bon, environ 3 fois plus rapide.
       - model_name: qwen3-0.6b
         litellm_params:
           model: openai/qwen3-0.6b
           api_base: http://llama-0-6b:8080/v1
           api_key: "sans-cle"
           extra_body: { chat_template_kwargs: { enable_thinking: false } }
-          additional_drop_params: [chat_template_kwargs, thinking_budget_tokens, reasoning_effort]
+          additional_drop_params: [chat_template_kwargs, thinking_budget_tokens, reasoning_effort, n, n_predict, n_probs, n_keep, id_slot, samplers, grammar, json_schema, response_format, logit_bias, ignore_eos, t_max_predict_ms]
       # Le 4B avec réflexion, budget 512 jetons (~35 s de CPU). Un modèle ouvert n'a pas de réglage d'effort :
       # c'est ce budget qui en tient lieu (mesuré : x39 en jetons, x29 en durée).
       - model_name: qwen3-4b-reflexion
@@ -35,7 +38,7 @@ data:
           api_base: http://llama-4b:8080/v1
           api_key: "sans-cle"
           extra_body: { chat_template_kwargs: { enable_thinking: true }, thinking_budget_tokens: 512 }
-          additional_drop_params: [reasoning_effort]
+          additional_drop_params: [reasoning_effort, n, n_predict, n_probs, n_keep, id_slot, samplers, grammar, json_schema, response_format, logit_bias, ignore_eos, t_max_predict_ms]
       # Palier intermédiaire (192 jetons), réservé au routeur : aucune clé n'y a accès.
       - model_name: qwen3-4b-effort-192
         litellm_params:
@@ -43,7 +46,7 @@ data:
           api_base: http://llama-4b:8080/v1
           api_key: "sans-cle"
           extra_body: { chat_template_kwargs: { enable_thinking: true }, thinking_budget_tokens: 192 }
-          additional_drop_params: [reasoning_effort]
+          additional_drop_params: [reasoning_effort, n, n_predict, n_probs, n_keep, id_slot, samplers, grammar, json_schema, response_format, logit_bias, ignore_eos, t_max_predict_ms]
       # Routeur « auto » : choisit modèle et effort par règles locales (longueur, mots-clés), sans appel de modèle, moins d'1 ms.
       # Les listes de mots par défaut sont en anglais ; sans le français, presque toutes nos questions tombaient en « simple ».
       - model_name: auto
@@ -91,12 +94,22 @@ data:
     general_settings:
       master_key: os.environ/LITELLM_MASTER_KEY      # depuis un Secret
       database_url: os.environ/DATABASE_URL
+      # Deux instances de LiteLLM : sans compteurs partagés, chacune compterait les quotas de son côté (10 requêtes simultanées
+      # en vaudraient 20). Ce Redis est réservé à LiteLLM : celui du chat reste hors de sa portée.
+      coordination_redis:
+        host: redis-litellm
+        port: 6379
+        password: os.environ/LITELLM_REDIS_PASSWORD
 
     litellm_settings:
       drop_params: true          # paramètre inconnu du modèle : ignoré plutôt qu'une erreur
       request_timeout: 300       # un modèle CPU est lent
       num_retries: 0             # sur CPU, un nouvel essai doublerait la charge d'un serveur déjà saturé
       callbacks: ["prometheus"]  # /metrics pour la supervision (K5)
+      # Pas d'en-têtes x-litellm-* dans les réponses : le chat les renvoyait tels quels aux visiteurs qui appellent son API
+      # (version de LiteLLM, adresse interne du moteur, dépenses et limites de la clé, score du routeur). Le palier choisi
+      # par le routeur se lit dans le journal de LiteLLM (/spend/logs), voir scripts/k7-routage.py.
+      include_litellm_headers: false
       require_auth_for_metrics_endpoint: false   # seul Prometheus joint ce port (NetworkPolicy) et aucune route publique n'y mène
       # Par défaut, les métriques portent l'IP du client, son e-mail, son navigateur, l'empreinte de sa clé.
       # La supervision est publique : on ne garde que ces métriques et ces étiquettes, et Prometheus refiltre derrière.
@@ -121,10 +134,11 @@ metadata:
   namespace: llm
   labels: { app: litellm }
 spec:
-  replicas: 1                      # à plusieurs, chaque instance compterait ses quotas de son côté (sauf à les partager dans Redis)
+  replicas: 2                      # une par nœud : la perte d'un pod ou d'un nœud ne coupe ni le chat ni l'API
   strategy:
     type: RollingUpdate
-    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+    # Une instance à la fois, l'autre sert. Pas de pod en surplus : le pool system n'a pas la mémoire pour un troisième.
+    rollingUpdate: { maxSurge: 0, maxUnavailable: 1 }
   selector:
     matchLabels: { app: litellm }
   template:
@@ -137,7 +151,17 @@ spec:
       automountServiceAccountToken: false
       nodeSelector:
         custom.kaas.infomaniak.cloud/workload: system
-      terminationGracePeriodSeconds: 30
+      # Une instance par nœud. Compté par révision (pod-template-hash), donc encore vrai après une mise à jour.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector: { matchLabels: { app: litellm } }
+          matchLabelKeys: [pod-template-hash]
+      tolerations:                   # nœud perdu : pod remplacé après 30 s au lieu des 5 minutes par défaut
+        - { key: node.kubernetes.io/not-ready, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+        - { key: node.kubernetes.io/unreachable, operator: Exists, effect: NoExecute, tolerationSeconds: 30 }
+      terminationGracePeriodSeconds: 90      # le temps de finir les réponses en cours
       securityContext:               # l'image tourne déjà en 65532 ; on le déclare pour que Pod Security le vérifie
         runAsNonRoot: true
         runAsUser: 65532
@@ -159,8 +183,16 @@ spec:
               valueFrom: { secretKeyRef: { name: litellm, key: postgres-password } }
             - name: DATABASE_URL              # $(...) n'est remplacé que si la variable est déclarée avant
               value: postgresql://litellm:$(POSTGRES_PASSWORD)@postgres:5432/litellm
+            - name: LITELLM_REDIS_PASSWORD
+              valueFrom: { secretKeyRef: { name: litellm, key: redis-password } }
+            # Table des prix des modèles : celle de l'image. Sinon LiteLLM la cherche sur GitHub à chaque démarrage, la
+            # NetworkPolicy refuse, et il perd ~26 s en trois essais (constaté le 02/12) : autant de reprise en moins après une panne.
+            - name: LITELLM_LOCAL_MODEL_COST_MAP
+              value: "True"
           ports:
             - { name: http, containerPort: 4000 }
+          lifecycle:
+            preStop: { sleep: { seconds: 10 } }      # le temps que le Service retire le pod avant son arrêt
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -169,7 +201,7 @@ spec:
             - { name: config, mountPath: /etc/litellm, readOnly: true }
             - { name: tmp, mountPath: /tmp }
           resources:
-            requests: { cpu: 250m, memory: 768Mi }
+            requests: { cpu: 250m, memory: 1280Mi }   # mesuré : ~1,2 Go en service (768 Mi déclarés : une instance évincée le 02/12)
             limits: { memory: 2Gi }
           # Long au premier démarrage : LiteLLM migre le schéma de la base.
           startupProbe:
@@ -182,14 +214,52 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 5
             failureThreshold: 3
+          # Vivant = capable d'interroger sa base, pas seulement de répondre. Si PostgreSQL a été recréé (base vide), LiteLLM
+          # garde une connexion morte et un schéma absent : cette sonde le fait redémarrer, et il recrée son schéma au démarrage.
+          # Tout code inférieur à 500 prouve que la base répond. La clé n'apparaît pas dans la ligne de commande.
           livenessProbe:
-            httpGet: { path: /health/liveliness, port: http }
+            exec:
+              command:
+                - python3
+                - -c
+                - |
+                  import os, sys, urllib.request, urllib.error
+                  r = urllib.request.Request('http://127.0.0.1:4000/key/list?page=1&size=1', headers={'Authorization': 'Bearer ' + os.environ['LITELLM_MASTER_KEY']})
+                  try:
+                      urllib.request.urlopen(r, timeout=8)
+                  except urllib.error.HTTPError as e:
+                      sys.exit(0 if e.code < 500 else 1)
+                  except Exception:
+                      sys.exit(1)
             periodSeconds: 30
-            timeoutSeconds: 10
-            failureThreshold: 6
+            timeoutSeconds: 12
+            failureThreshold: 4
+        # Réconciliateur des clés. Les deux clés virtuelles du chat sont déclarées ici (valeur dans un secret, limites dans le
+        # script) et réenregistrées dans LiteLLM dès qu'elles manquent : une base perdue ne demande plus de relancer un script.
+        - name: cles
+          image: ghcr.io/berriai/litellm@sha256:7e26f198655a9c3f5e920a3de3f99cb6a12d8e9ace2fa6259a95909f1f208dcd
+          command: ["python3", "-u", "/cles/cles.py"]
+          env:
+            - name: LITELLM_MASTER_KEY
+              valueFrom: { secretKeyRef: { name: litellm, key: master-key } }
+            - name: CLE_CHAT
+              valueFrom: { secretKeyRef: { name: open-webui, key: api-key } }
+            - name: CLE_EMBEDDINGS
+              valueFrom: { secretKeyRef: { name: open-webui, key: embeddings-key } }
+            - { name: PYTHONDONTWRITEBYTECODE, value: "1" }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: cles, mountPath: /cles, readOnly: true }
+          resources:
+            requests: { cpu: 10m, memory: 32Mi }
+            limits: { memory: 96Mi }
       volumes:
         - name: config
           configMap: { name: litellm-config }
+        - { name: cles, configMap: { name: litellm-cles } }
         - { name: tmp, emptyDir: { sizeLimit: 256Mi } }
 ---
 apiVersion: v1
@@ -202,3 +272,96 @@ spec:
   selector: { app: litellm }
   ports:
     - { name: http, port: 4000, targetPort: http }
+---
+# Le même ensemble de pods, sans tête : Prometheus y trouve chaque instance (sinon il en mesurerait une au hasard).
+apiVersion: v1
+kind: Service
+metadata:
+  name: litellm-pods
+  namespace: llm
+  labels: { app: litellm }
+spec:
+  clusterIP: None
+  selector: { app: litellm }
+  ports:
+    - { name: http, port: 4000, targetPort: http }
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: litellm
+  namespace: llm
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: litellm }
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: litellm-cles
+  namespace: llm
+data:
+  cles.py: |
+    """Garde dans LiteLLM les deux clés virtuelles dont le chat a besoin, avec leurs limites. État voulu, réappliqué toutes les 30 s."""
+    import json
+    import os
+    import time
+    import urllib.error
+    import urllib.request
+    import signal
+    import sys
+
+    # PID 1 dans son conteneur : sans gestionnaire, SIGTERM est ignoré et le pod attend toute sa période de grâce
+    # (90 s pour LiteLLM) avant d'être tué, en état « Error ».
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+
+    BASE = "http://127.0.0.1:4000"
+    MAITRE = os.environ["LITELLM_MASTER_KEY"]
+    # Chat : 10 requêtes simultanées = 2 copies du 4B x 4 emplacements + 2 pour le 0,6B. Pas d'embeddings.
+    # Embeddings : une clé à part, pour que qwen3-embedding n'apparaisse pas dans la liste des modèles du chat.
+    VOULU = [
+        {"key": os.environ["CLE_CHAT"], "key_alias": "open-webui-chat", "models": ["auto", "qwen3-0.6b", "qwen3-4b", "qwen3-4b-reflexion"],
+         "rpm_limit": 240, "tpm_limit": 400000, "max_parallel_requests": 10, "metadata": {"usage": "chatbot public"}},
+        {"key": os.environ["CLE_EMBEDDINGS"], "key_alias": "open-webui-embeddings", "models": ["qwen3-embedding"],
+         "rpm_limit": 120, "tpm_limit": 400000, "max_parallel_requests": 4, "metadata": {"usage": "RAG"}},
+    ]
+    LIMITES = ("models", "rpm_limit", "tpm_limit", "max_parallel_requests")
+
+
+    def appel(methode, chemin, corps=None):
+        requete = urllib.request.Request(BASE + chemin, method=methode, data=json.dumps(corps).encode() if corps is not None else None,
+                                         headers={"Authorization": "Bearer " + MAITRE, "Content-Type": "application/json"})
+        with urllib.request.urlopen(requete, timeout=20) as reponse:
+            return json.load(reponse)
+
+
+    def reconcilier(voulu):
+        nom = voulu["key_alias"]
+        try:
+            info = appel("GET", "/key/info?key=" + voulu["key"]).get("info") or {}
+        except urllib.error.HTTPError as e:
+            if e.code not in (400, 404):
+                raise
+            info = None
+        if info is None:
+            # L'alias est unique dans LiteLLM : s'il est resté sur une ancienne valeur (rotation), on crée sans alias.
+            try:
+                appel("POST", "/key/generate", voulu)
+            except urllib.error.HTTPError:
+                appel("POST", "/key/generate", {k: v for k, v in voulu.items() if k != "key_alias"})
+            print("clé %s : enregistrée" % nom, flush=True)
+            return
+        ecarts = {k: voulu[k] for k in LIMITES if (sorted(info.get(k) or []) if k == "models" else info.get(k)) != (sorted(voulu[k]) if k == "models" else voulu[k])}
+        if ecarts:
+            appel("POST", "/key/update", {"key": voulu["key"], **ecarts})
+            print("clé %s : limites corrigées (%s)" % (nom, ", ".join(sorted(ecarts))), flush=True)
+
+
+    while True:
+        for voulu in VOULU:
+            try:
+                reconcilier(voulu)
+            except Exception as e:  # LiteLLM démarre, ou la base est absente : on réessaiera
+                print("clé %s : réconciliation différée (%s)" % (voulu["key_alias"], type(e).__name__), flush=True)
+        time.sleep(30)
