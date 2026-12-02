@@ -1,0 +1,14 @@
+# À copier en terraform.tfvars (ignoré par git) puis remplir.
+
+# Page du projet dans le Manager : « ID Public Cloud » et « ID Project ».
+public_cloud_id         = 12345
+public_cloud_project_id = 67890
+
+# Optionnel :
+# cluster_name       = "tuto-inference"
+# region             = "dc4-a"          # si le premier apply refuse : essayer "dc3-a"
+# availability_zone  = "az-1"
+
+# Seulement une fois les nœuds Ready (deuxième apply), puis vérifier qu'ils le restent.
+# IPv4 du poste : curl -4 -s https://ifconfig.me
+# api_allowed_cidrs = ["203.0.113.7/32"]

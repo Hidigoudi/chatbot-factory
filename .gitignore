@@ -1,0 +1,17 @@
+# Secrets, à ne jamais versionner
+*kubeconfig*
+pck-*
+.kube/
+clouds.yaml
+secure.yaml
+*.pem
+*.key
+.env
+terraform.tfvars
+encryption.env
+*.tfstate
+*.tfstate.*
+.terraform/
+token
+*token*
+*.token
