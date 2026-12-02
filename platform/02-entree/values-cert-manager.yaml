@@ -1,0 +1,14 @@
+# Valeurs Helm de cert-manager.
+crds:
+  enabled: true
+config:
+  # Gateway API n'est pas activé par défaut.
+  gatewayAPI:
+    enabled: true
+global:
+  nodeSelector:
+    custom.kaas.infomaniak.cloud/workload: system
+resources:
+  requests:
+    cpu: 20m
+    memory: 64Mi

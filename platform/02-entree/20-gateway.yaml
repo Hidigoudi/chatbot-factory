@@ -1,0 +1,28 @@
+# Seule entrée publique du cluster (80 et 443). Sa création déclenche celle du load balancer.
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: public
+  namespace: edge
+spec:
+  gatewayClassName: envoy
+  listeners:
+    # 80 : défi HTTP-01 de Let's Encrypt, et la redirection vers HTTPS (route posée en K4).
+    - name: http
+      protocol: HTTP
+      port: 80
+      allowedRoutes:
+        namespaces:
+          from: All
+    # tls-public est créé par cert-manager ; d'ici là l'écouteur reste ResolvedRefs=False, c'est attendu.
+    - name: https
+      protocol: HTTPS
+      port: 443
+      tls:
+        mode: Terminate
+        certificateRefs:
+          - kind: Secret
+            name: tls-public
+      allowedRoutes:
+        namespaces:
+          from: All

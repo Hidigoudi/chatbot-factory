@@ -1,0 +1,6 @@
+# Valeurs Helm du contrôleur Envoy Gateway. Les proxys se règlent dans 10-gatewayclass.yaml (EnvoyProxy).
+deployment:
+  replicas: 1
+  pod:
+    nodeSelector:
+      custom.kaas.infomaniak.cloud/workload: system

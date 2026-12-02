@@ -1,0 +1,39 @@
+# GatewayClass Envoy et réglages de ses proxys (EnvoyProxy).
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: EnvoyProxy
+metadata:
+  name: envoy-systeme
+  namespace: envoy-gateway-system
+spec:
+  provider:
+    type: Kubernetes
+    kubernetes:
+      envoyDeployment:
+        # 2 répliques : l'entrée survit à la perte d'un nœud.
+        replicas: 2
+        container:
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              memory: 512Mi
+        pod:
+          # Pool system : les proxys ne doivent pas concurrencer les modèles.
+          nodeSelector:
+            custom.kaas.infomaniak.cloud/workload: system
+      envoyService:
+        # Le contrôleur cloud OpenStack crée le load balancer Infomaniak (facturé tant qu'il existe).
+        type: LoadBalancer
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: envoy
+spec:
+  controllerName: gateway.envoyproxy.io/gatewayclass-controller
+  parametersRef:
+    group: gateway.envoyproxy.io
+    kind: EnvoyProxy
+    name: envoy-systeme
+    namespace: envoy-gateway-system
