@@ -1,0 +1,139 @@
+# K5 : supervision dans son propre namespace : si le chat tombe, la page de statut le dit encore, et elle ne partage
+# pas ses secrets. L'inverse aussi : rien dans llm n'atteint Prometheus.
+#   Internet > Envoy > Grafana (lecture seule) > Prometheus (privé) > /metrics des modèles, de LiteLLM, et les sondes
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: monitoring
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+    pod-security.kubernetes.io/audit: restricted
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: refus-par-defaut
+  namespace: monitoring
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: autoriser-dns
+  namespace: monitoring
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: kube-system }
+          podSelector:
+            matchLabels: { k8s-app: coredns }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+---
+# Prometheus : entrée depuis Grafana seulement ; sort vers les /metrics et les sondes, jamais vers Internet.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: prometheus-entrees-sorties
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels: { app: prometheus }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app: grafana }
+      ports:
+        - { protocol: TCP, port: 9090 }
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: llm }
+          podSelector:
+            matchExpressions:
+              - { key: app, operator: In, values: [llama, embeddings] }
+      ports:
+        - { protocol: TCP, port: 8080 }
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: llm }
+          podSelector:
+            matchLabels: { app: litellm }
+      ports:
+        - { protocol: TCP, port: 4000 }
+    - to:
+        - podSelector:
+            matchLabels: { app: blackbox }
+      ports:
+        - { protocol: TCP, port: 9115 }
+---
+# Sondes : sortent vers la passerelle publique (comme un visiteur) et vers la santé d'Open WebUI.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: blackbox-entrees-sorties
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels: { app: blackbox }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app: prometheus }
+      ports:
+        - { protocol: TCP, port: 9115 }
+  egress:
+    # Vue du cluster, l'adresse publique aboutit aux pods Envoy sur 10080/10443 (relevé, pas 80/443).
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: envoy-gateway-system }
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: envoy
+              gateway.envoyproxy.io/owning-gateway-name: public
+      ports:
+        - { protocol: TCP, port: 10080 }
+        - { protocol: TCP, port: 10443 }
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: llm }
+          podSelector:
+            matchLabels: { app: open-webui }
+      ports:
+        - { protocol: TCP, port: 8080 }
+---
+# Grafana : entrée depuis la passerelle, sortie vers Prometheus, rien d'autre.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: grafana-entrees-sorties
+  namespace: monitoring
+spec:
+  podSelector:
+    matchLabels: { app: grafana }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: envoy-gateway-system }
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: envoy
+              gateway.envoyproxy.io/owning-gateway-name: public
+      ports:
+        - { protocol: TCP, port: 3000 }
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: { app: prometheus }
+      ports:
+        - { protocol: TCP, port: 9090 }
