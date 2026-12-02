@@ -25,3 +25,11 @@ a[href$="/article/"]:hover,
 a[href$="/status/"]:hover,
 a[href^="https://ko-fi.com/hidigoudi"]:hover,
 a[href^="https://matthieu.meurillon.net"]:hover { filter: brightness(1.15); }
+
+/* Bandeau sur téléphone. Open WebUI le limite à 112 px de haut et fait défiler le reste, sans rien indiquer : les liens
+   disparaissaient. On enlève ce plafond pour notre bandeau seulement, et on y cache le détail (il est derrière « Mode d'emploi »). */
+.overflow-y-auto:has(a[href$="#essayer"]) { max-height: none !important; }
+@media (max-width: 767px) {
+  .lab-detail, a[href$="/en/#try"] { display: none !important; }
+  a[href$="#essayer"], a[href$="/article/"], a[href$="/status/"], a[href^="https://ko-fi.com/hidigoudi"], a[href^="https://matthieu.meurillon.net"] { margin: 5px 4px 0 0; padding: 1px 10px; }
+}

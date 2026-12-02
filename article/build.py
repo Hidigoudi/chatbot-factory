@@ -35,14 +35,14 @@ LANGUES = {
                    "kubernetes": "Pourquoi Kubernetes", "inference": "L'inférence en 5 minutes", "moteur": "Le moteur llama.cpp",
                    "entree": "La porte d'entrée", "api": "La passerelle d'API", "routage": "Routage et effort", "chat": "Le chat",
                    "rag": "Embeddings et RAG", "securite": "La sécurité", "abus": "Quotas et abus", "supervision": "La supervision",
-                   "fiabilite": "Mises à jour sans coupure", "cout": "Le coût", "lecons": "Douze pièges", "echelle": "Passer à l'échelle",
+                   "fiabilite": "Mises à jour sans coupure", "cout": "Le coût", "lecons": "Dix-sept pièges", "echelle": "Passer à l'échelle",
                    "reproduire": "Reproduire", "limites": "Les limites"},
         "nav": [("💬 Le chat", "/", False), ("📖 L'article", "/article/", False), ("📊 État du service", "/status/", False),
                 ("☕ Soutenir", "https://ko-fi.com/hidigoudi", True), ("🌐 L'auteur", "https://matthieu.meurillon.net/", True)],
         "nom_langue": "Français", "titre_langue": "Lire en français", "groupe_langue": "Langue de l'article",
         "autre_langue": ("Read this article in English →", "/article/en/"), "pied": "Écrit en décembre 2026. Le lab tourne jusqu'à la fin du mois.",
         "lecture": "min de lecture", "apercu_sous": "Kubernetes · CPU sans GPU · quotas · routeur · sécurité · supervision",
-        "apercu_puces": ["≈ 15 jetons/s sur CPU", "10 personnes à la fois, 0 erreur", "2 modèles routés", "≈ 83 € les 30 jours"],
+        "apercu_puces": ["≈ 14 jetons/s sur CPU", "10 personnes à la fois, 0 erreur", "2 modèles routés", "≈ 83 € les 30 jours"],
     },
     "en": {
         "fichier": "index-en.html", "chemin": "/article/en/", "locale": "en_US",
@@ -59,14 +59,14 @@ LANGUES = {
                    "kubernetes": "Why Kubernetes", "inference": "Inference in 5 minutes", "engine": "The llama.cpp engine",
                    "entry": "The front door", "api": "The API gateway", "routing": "Routing and effort", "chat": "The chat",
                    "rag": "Embeddings and RAG", "security": "Security", "abuse": "Quotas and abuse", "monitoring": "Monitoring",
-                   "reliability": "Zero-downtime updates", "cost": "The cost", "lessons": "Twelve traps", "scale": "Scaling up",
+                   "reliability": "Zero-downtime updates", "cost": "The cost", "lessons": "Seventeen traps", "scale": "Scaling up",
                    "reproduce": "Reproduce it", "limits": "The limits"},
         "nav": [("💬 Chat", "/", False), ("📖 Article", "/article/en/", False), ("📊 Service status", "/status/", False),
                 ("☕ Support", "https://ko-fi.com/hidigoudi", True), ("🌐 Author", "https://matthieu.meurillon.net/", True)],
         "nom_langue": "English", "titre_langue": "Read in English", "groupe_langue": "Article language",
         "autre_langue": ("Lire cet article en français →", "/article/"), "pied": "Written in December 2026. The lab runs until the end of the month.",
         "lecture": "min read", "apercu_sous": "Kubernetes · CPU, no GPU · quotas · router · security · monitoring",
-        "apercu_puces": ["≈ 15 tokens/s on CPU", "10 people at once, 0 errors", "2 routed models", "≈ €83 per 30 days"],
+        "apercu_puces": ["≈ 14 tokens/s on CPU", "10 people at once, 0 errors", "2 routed models", "≈ €83 per 30 days"],
     },
 }
 
@@ -116,35 +116,40 @@ class Schema:
 L = {  # libellés des schémas
     "fr": {
         "arch": "Architecture du micro-lab", "visiteur": "Visiteur", "navigateur": "navigateur", "lb": "Load balancer", "lb_s": "Infomaniak · IP publique",
-        "gw": "Envoy Gateway", "gw_s": "HTTPS · routes · plafonds · refus", "z_edge": "entrée", "z_llm": "espace « llm »", "z_mon": "espace « monitoring »",
+        "gw": "Envoy Gateway", "gw_s": "HTTPS · routes · liste blanche · plafonds", "z_edge": "entrée", "owui_route": "/api · /ws", "z_llm": "espace « llm »", "z_mon": "espace « monitoring »",
         "z_site": "espace « site »", "invite": "Service invité", "invite_s": "compte jetable", "owui": "Open WebUI ×2", "owui_s": "le chat, sans état",
-        "litellm": "LiteLLM", "litellm_s": "clés · quotas · routeur", "pg": "PostgreSQL", "pg_s": "+ pgvector", "redis": "Redis", "redis_s": "coordination",
-        "m06": "Qwen3-0.6B", "m06_s": "rapide · pool system", "m4": "Qwen3-4B ×2", "m4_s": "principal · pool inference", "emb": "Embeddings", "emb_s": "Qwen3-Embedding",
+        "litellm": "LiteLLM ×2", "litellm_s": "clés · quotas · routeur", "pg": "PostgreSQL", "pg_s": "+ pgvector", "redis": "Redis ×2", "redis_s": "chat · compteurs LiteLLM",
+        "m06": "Qwen3-0.6B", "m06_s": "rapide · pool inference", "m4": "Qwen3-4B ×2", "m4_s": "principal · pool inference", "emb": "Embeddings", "emb_s": "Qwen3-Embedding",
         "graf": "Grafana", "graf_s": "public · lecture seule", "prom": "Prometheus", "prom_s": "privé · toutes les 5 s", "sondes": "Sondes", "sondes_s": "testent le site comme un visiteur", "sep": " : ",
         "nginx": "nginx", "nginx_s": "cet article", "mesures": "mesures", "sonde": "sonde",
         "cluster": "Le cluster et ses deux pools", "cl": "Cluster Kubernetes (Infomaniak, géré)", "cp": "Plan de contrôle", "cp_s": "géré par l'hébergeur : API, ordonnanceur",
-        "ps": "Pool « system »", "ps_s": "2 × (4 vCPU, 8 Go)", "pi": "Pool « inference »", "pi_s": "2 × (4 vCPU, 16 Go)",
-        "n1": "Plateforme", "n1_s": "passerelle, chat, API, bases", "n2": "Plateforme", "n2_s": "supervision, embeddings, Qwen3-0.6B",
-        "n3": "Qwen3-4B ×2", "n3_s": "1 copie par nœud · 3 cœurs", "ns": "Espaces de noms (Pod Security « restricted ») :",
+        "ps": "Pool « system » · 2 × (4 vCPU, 8 Go)", "pi": "Pool « inference » · 1 à 2 × (4 vCPU, 16 Go)",
+        "noeuds_s": [("Nœud system 1", ["Envoy · Open WebUI · LiteLLM · invité · article", "+ Prometheus · Grafana · sondes"]),
+                     ("Nœud system 2", ["Envoy · Open WebUI · LiteLLM · invité · article", "+ PostgreSQL · Redis du chat · Redis de LiteLLM"])],
+        "noeuds_i": [("Nœud inference 1", ["Qwen3-4B, copie 1 · 3 cœurs, 9 Gio réservés", "+ Qwen3-0.6B (priorité basse)"]),
+                     ("Nœud inference 2", ["Qwen3-4B, copie 2 · 3 cœurs, 9 Gio réservés", "+ embeddings (priorité basse)"])],
+        "ns": "Espaces de noms (Pod Security « restricted ») :",
         "prefill": "Lecture puis écriture", "pf": "Lecture de la question (prefill)", "pf_s": "tout d'un coup : du calcul", "ttft": "premier mot (TTFT)",
         "dec": "Écriture (decode) : un jeton à la fois, chacun relit tout le modèle en mémoire", "jetons": ["Le", " modèle", " écrit", " un", " jeton", " à", " la", " fois", "…"],
         "bp": "Vitesse × taille : la bande passante mémoire", "bp_l": "≈ 38 Go/s : la mémoire relue par seconde",
-        "bp1": "Qwen3-4B · Q4_K_M (≈ 4,9 bits) · 2,50 Go", "bp2": "Qwen3-1.7B · Q8_0 (≈ 8,5 bits) · 1,83 Go", "bp1_v": "15,2 jetons/s × 2,50 Go = 38,0 Go/s", "bp2_v": "20,5 jetons/s × 1,83 Go = 37,5 Go/s",
+        "bp1": "Qwen3-4B · Q4_K_M (≈ 5 bits) · 2,50 Go", "bp2": "Qwen3-1.7B · Q8_0 (≈ 8,5 bits) · 1,83 Go", "bp1_v": "15,2 jetons/s × 2,50 Go = 38,0 Go/s", "bp2_v": "20,5 jetons/s × 1,83 Go = 37,5 Go/s",
         "rt": "Le routeur de complexité", "q": "Votre question", "score": "Score de complexité", "score_s": "règles locales, < 1 ms",
-        "tiers": [("SIMPLE", "Qwen3-0.6B, sans réflexion", "messages très courts, traductions"), ("MEDIUM", "Qwen3-4B, sans réflexion", "questions courantes et techniques"),
-                  ("COMPLEX", "Qwen3-4B + 192 jetons de réflexion", "code"), ("REASONING", "Qwen3-4B + 512 jetons de réflexion", "raisonnement demandé (« étape par étape », « démontre »…)")],
-        "replis": "Repli : si le 4B est indisponible (redémarrage, panne), le 0,6B répond à sa place",
+        "tiers": [("SIMPLE", "Qwen3-0.6B, sans réflexion", "moins de 24 caractères, ou « traduis », « translate »"),
+                  ("MEDIUM", "Qwen3-4B, sans réflexion", "le reste : questions courantes et techniques"),
+                  ("COMPLEX", "Qwen3-4B + 192 jetons de réflexion", "du code : « fonction », « Python », « SQL »…"),
+                  ("REASONING", "Qwen3-4B + 512 jetons de réflexion", "2 marqueurs ou plus : « étape par étape », « démontre »…")],
+        "replis": "Repli : si le 4B échoue (ses deux copies en panne), le 0,6B répond à sa place",
         "inv": "Le parcours d'un visiteur", "lanes": ["Navigateur", "Passerelle + service invité", "Open WebUI"],
         "msgs": ["GET /  (pas de session)", "crée un compte jetable", "session (jeton)", "« Préparation… » : enregistre la session",
-                 "GET /  (avec la session)", "session valable ?", "oui : page du chat", "POST inscription directe", "403 : refusé à la passerelle"],
-        "def": "La défense en profondeur", "couches": [("1 · Passerelle", "HTTPS, routes explicites, refus directs, plafonds"),
-                                                       ("2 · Applications", "clés virtuelles, quotas, garde-fou, CORS strict"),
+                 "GET /  (avec la session)", "session valable ?", "oui : page du chat", "POST inscription directe", "403 : refusé"],
+        "def": "La défense en profondeur", "couches": [("1 · Passerelle", "HTTPS, liste blanche des écritures, refus directs, plafonds"),
+                                                       ("2 · Applications", "clés, quotas, filtre du chat, CORS strict"),
                                                        ("3 · Réseau", "refus par défaut, seuls les flux utiles"),
                                                        ("4 · Pods applicatifs", "non-root, lecture seule, sans jeton d'API"),
                                                        ("5 · Chaîne d'approvisionnement", "empreintes, sha256, signatures")], "coeur": "données et modèles",
-        "roll": "La mise à jour progressive", "inst": ["instance A (ancienne)", "instance B (ancienne)", "instance C (nouvelle)", "instance D (nouvelle)"],
+        "roll": "La mise à jour progressive, une instance à la fois", "inst": ["instance A (ancienne)", "instance B (ancienne)", "instance C (nouvelle)", "instance D (nouvelle)"],
         "demarre": "démarre", "sert": "sert", "arret": "s'arrête en douceur", "temps": "temps →",
-        "roll_note": "Toujours au moins 2 instances prêtes · mesuré : 0 erreur sur 226 requêtes",
+        "roll_note": "maxSurge 0 : toujours au moins une instance prête · mesuré en production : 0 échec",
         "ech": "Passer à l'échelle : ce qui casse en premier, et la réponse",
         "ech_tetes": ["PALIER DE TRAFIC ↓", "CE QUI CASSE EN PREMIER", "LA RÉPONSE"],
         "ech_lignes": [
@@ -162,35 +167,40 @@ L = {  # libellés des schémas
     },
     "en": {
         "arch": "Micro-lab architecture", "visiteur": "Visitor", "navigateur": "browser", "lb": "Load balancer", "lb_s": "Infomaniak · public IP",
-        "gw": "Envoy Gateway", "gw_s": "HTTPS · routes · limits · denials", "z_edge": "entrance", "z_llm": "\"llm\" namespace", "z_mon": "\"monitoring\" namespace",
+        "gw": "Envoy Gateway", "gw_s": "HTTPS · routes · allowlist · limits", "z_edge": "entrance", "owui_route": "/api · /ws", "z_llm": "\"llm\" namespace", "z_mon": "\"monitoring\" namespace",
         "z_site": "\"site\" namespace", "invite": "Guest service", "invite_s": "throwaway account", "owui": "Open WebUI ×2", "owui_s": "the chat, stateless",
-        "litellm": "LiteLLM", "litellm_s": "keys · quotas · router", "pg": "PostgreSQL", "pg_s": "+ pgvector", "redis": "Redis", "redis_s": "coordination",
-        "m06": "Qwen3-0.6B", "m06_s": "fast · system pool", "m4": "Qwen3-4B ×2", "m4_s": "main · inference pool", "emb": "Embeddings", "emb_s": "Qwen3-Embedding",
+        "litellm": "LiteLLM ×2", "litellm_s": "keys · quotas · router", "pg": "PostgreSQL", "pg_s": "+ pgvector", "redis": "Redis ×2", "redis_s": "chat · LiteLLM counters",
+        "m06": "Qwen3-0.6B", "m06_s": "fast · inference pool", "m4": "Qwen3-4B ×2", "m4_s": "main · inference pool", "emb": "Embeddings", "emb_s": "Qwen3-Embedding",
         "graf": "Grafana", "graf_s": "public · read-only", "prom": "Prometheus", "prom_s": "private · every 5 s", "sondes": "Probes", "sondes_s": "test the site like a visitor", "sep": ": ",
         "nginx": "nginx", "nginx_s": "this article", "mesures": "metrics", "sonde": "probe",
         "cluster": "The cluster and its two pools", "cl": "Kubernetes cluster (Infomaniak, managed)", "cp": "Control plane", "cp_s": "run by the provider: API, scheduler",
-        "ps": "\"system\" pool", "ps_s": "2 × (4 vCPUs, 8 GB)", "pi": "\"inference\" pool", "pi_s": "2 × (4 vCPUs, 16 GB)",
-        "n1": "Platform", "n1_s": "gateway, chat, API, databases", "n2": "Platform", "n2_s": "monitoring, embeddings, Qwen3-0.6B",
-        "n3": "Qwen3-4B ×2", "n3_s": "1 copy per node · 3 cores", "ns": "Namespaces (Pod Security \"restricted\"):",
+        "ps": "\"system\" pool · 2 × (4 vCPUs, 8 GB)", "pi": "\"inference\" pool · 1 to 2 × (4 vCPUs, 16 GB)",
+        "noeuds_s": [("system node 1", ["Envoy · Open WebUI · LiteLLM · guest · article", "+ Prometheus · Grafana · probes"]),
+                     ("system node 2", ["Envoy · Open WebUI · LiteLLM · guest · article", "+ PostgreSQL · chat Redis · LiteLLM Redis"])],
+        "noeuds_i": [("inference node 1", ["Qwen3-4B, copy 1 · 3 cores, 9 GiB reserved", "+ Qwen3-0.6B (low priority)"]),
+                     ("inference node 2", ["Qwen3-4B, copy 2 · 3 cores, 9 GiB reserved", "+ embeddings (low priority)"])],
+        "ns": "Namespaces (Pod Security \"restricted\"):",
         "prefill": "Reading, then writing", "pf": "Reading the question (prefill)", "pf_s": "all at once: compute", "ttft": "first word (TTFT)",
         "dec": "Writing (decode): one token at a time, each one rereads the whole model from memory", "jetons": ["The", " model", " writes", " one", " token", " at", " a", " time", "…"],
         "bp": "Speed × size: memory bandwidth", "bp_l": "≈ 38 GB/s: memory reread per second",
-        "bp1": "Qwen3-4B · Q4_K_M (≈ 4.9 bits) · 2.50 GB", "bp2": "Qwen3-1.7B · Q8_0 (≈ 8.5 bits) · 1.83 GB", "bp1_v": "15.2 tokens/s × 2.50 GB = 38.0 GB/s", "bp2_v": "20.5 tokens/s × 1.83 GB = 37.5 GB/s",
+        "bp1": "Qwen3-4B · Q4_K_M (≈ 5 bits) · 2.50 GB", "bp2": "Qwen3-1.7B · Q8_0 (≈ 8.5 bits) · 1.83 GB", "bp1_v": "15.2 tokens/s × 2.50 GB = 38.0 GB/s", "bp2_v": "20.5 tokens/s × 1.83 GB = 37.5 GB/s",
         "rt": "The complexity router", "q": "Your question", "score": "Complexity score", "score_s": "local rules, < 1 ms",
-        "tiers": [("SIMPLE", "Qwen3-0.6B, no reasoning", "very short messages, translations"), ("MEDIUM", "Qwen3-4B, no reasoning", "everyday and technical questions"),
-                  ("COMPLEX", "Qwen3-4B + 192 reasoning tokens", "code"), ("REASONING", "Qwen3-4B + 512 reasoning tokens", "reasoning asked for (\"step by step\", \"think through\"…)")],
-        "replis": "Fallback: if the 4B is unavailable (restart, failure), the 0.6B answers instead",
+        "tiers": [("SIMPLE", "Qwen3-0.6B, no reasoning", "under 24 characters, or \"translate\", \"traduis\""),
+                  ("MEDIUM", "Qwen3-4B, no reasoning", "the rest: everyday and technical questions"),
+                  ("COMPLEX", "Qwen3-4B + 192 reasoning tokens", "code: \"function\", \"Python\", \"SQL\"…"),
+                  ("REASONING", "Qwen3-4B + 512 reasoning tokens", "2 or more markers: \"step by step\", \"think through\"…")],
+        "replis": "Fallback: if the 4B fails (both copies down), the 0.6B answers instead",
         "inv": "A visitor's journey", "lanes": ["Browser", "Gateway + guest service", "Open WebUI"],
         "msgs": ["GET /  (no session)", "creates a throwaway account", "session (token)", "\"Getting ready…\": stores the session",
-                 "GET /  (with the session)", "session valid?", "yes: the chat page", "POST direct sign-up", "403: refused at the gateway"],
-        "def": "Defense in depth", "couches": [("1 · Gateway", "HTTPS, explicit routes, direct denials, limits"),
-                                              ("2 · Applications", "virtual keys, quotas, guardrail, strict CORS"),
+                 "GET /  (with the session)", "session valid?", "yes: the chat page", "POST direct sign-up", "403: refused"],
+        "def": "Defense in depth", "couches": [("1 · Gateway", "HTTPS, write allowlist, direct denials, limits"),
+                                              ("2 · Applications", "keys, quotas, chat filter, strict CORS"),
                                               ("3 · Network", "default deny, only the flows that are needed"),
                                               ("4 · Application pods", "non-root, read-only, no API token"),
                                               ("5 · Supply chain", "digests, sha256, signatures")], "coeur": "data and models",
-        "roll": "The rolling update", "inst": ["instance A (old)", "instance B (old)", "instance C (new)", "instance D (new)"],
+        "roll": "The rolling update, one instance at a time", "inst": ["instance A (old)", "instance B (old)", "instance C (new)", "instance D (new)"],
         "demarre": "starting", "sert": "serving", "arret": "graceful stop", "temps": "time →",
-        "roll_note": "Always at least 2 ready instances · measured: 0 errors out of 226 requests",
+        "roll_note": "maxSurge 0: always at least one ready instance · measured in production: 0 failures",
         "ech": "Scaling up: what breaks first, and the answer",
         "ech_tetes": ["TRAFFIC LEVEL ↓", "WHAT BREAKS FIRST", "THE ANSWER"],
         "ech_lignes": [
@@ -235,6 +245,8 @@ def schema_architecture(t):
     s.boite(606, 462, 224, 50, t["nginx"], t["nginx_s"])
     # routes depuis la passerelle ; les flèches entrent à droite du titre de zone pour ne pas le barrer
     s.fleche([(520, 76), (520, 100), (170, 100), (170, 138)], "/", (177, 96))
+    # le reste du chat (API, websocket, fichiers de l'interface) va droit à Open WebUI, par un couloir à droite du service invité
+    s.fleche([(540, 76), (540, 122), (216, 122), (216, 214), (185, 214), (185, 230)], t["owui_route"], (224, 172))
     s.fleche([(560, 76), (560, 210), (352, 210), (352, 230)], "/v1", (362, 206))
     s.fleche([(790, 76), (790, 138)], "/status/", (737, 99))
     s.fleche([(836, 40), (856, 40), (856, 487), (832, 487)], "/article/", (788, 455))
@@ -246,7 +258,9 @@ def schema_architecture(t):
     s.fleche([(300, 288), (300, 342)])
     s.fleche([(425, 288), (480, 342)])
     s.fleche([(395, 288), (395, 434)])
-    s.fleche([(262, 280), (205, 352)])
+    # LiteLLM → sa base et son Redis : un tronc commun, dans le couloir entre PostgreSQL et le 0,6B
+    s.fleche([(276, 288), (276, 318), (216, 318), (216, 369), (202, 369)])
+    s.fleche([(276, 318), (216, 318), (216, 453), (202, 453)])
     # supervision
     s.fleche([(718, 190), (718, 230)])
     s.fleche([(606, 257), (444, 257)], t["mesures"], (520, 251), pointille=True)
@@ -256,20 +270,27 @@ def schema_architecture(t):
 
 
 def schema_cluster(t):
-    s = Schema("cluster", 860, 360, t["cluster"])
-    s.brut('<rect x="10" y="10" width="840" height="340" rx="16" class="z z-edge"/>')
+    s = Schema("cluster", 860, 452, t["cluster"])
+    s.brut('<rect x="10" y="10" width="840" height="432" rx="16" class="z z-edge"/>')
     s.texte(26, 34, t["cl"], "z-nom z-nom-edge")
     s.boite(30, 50, 800, 54, t["cp"], t["cp_s"], "b fort")
-    s.zone(30, 124, 520, 160, t["ps"] + " · " + t["ps_s"], "llm")
-    s.zone(570, 124, 260, 160, t["pi"] + " · " + t["pi_s"], "mon")
-    s.boite(50, 162, 230, 98, t["n1"], t["n1_s"])
-    s.boite(300, 162, 230, 98, t["n2"], t["n2_s"])
-    s.boite(590, 162, 220, 98, t["n3"], t["n3_s"], "b fort")
-    s.texte(30, 314, t["ns"], "st")
+    s.zone(30, 124, 395, 250, t["ps"], "llm")
+    s.zone(435, 124, 395, 250, t["pi"], "mon")
+
+    def noeud(x, y, titre, lignes, classe="b"):
+        s.brut(f'<rect x="{x}" y="{y}" width="363" height="96" rx="9" class="{classe}"/>')
+        s.texte(x + 14, y + 25, titre, "t")
+        for k, ligne in enumerate(lignes):
+            s.texte(x + 14, y + 48 + k * 19, ligne, "st")
+    for i, (titre, lignes) in enumerate(t["noeuds_s"]):
+        noeud(46, 150 + i * 110, titre, lignes)
+    for i, (titre, lignes) in enumerate(t["noeuds_i"]):
+        noeud(451, 150 + i * 110, titre, lignes, "b fort")
+    s.texte(30, 409, t["ns"], "st")
     x = 300
     for nom, teinte in (("edge", "edge"), ("llm", "llm"), ("monitoring", "mon"), ("site", "site")):
         w = 18 + 8.2 * len(nom)
-        s.brut(f'<rect x="{x}" y="300" width="{w}" height="22" rx="11" class="z z-{teinte}"/><text x="{x + w / 2}" y="315" text-anchor="middle" class="st">{nom}</text>')
+        s.brut(f'<rect x="{x}" y="394" width="{w}" height="22" rx="11" class="z z-{teinte}"/><text x="{x + w / 2}" y="409" text-anchor="middle" class="st">{nom}</text>')
         x += w + 10
     return s.rendre()
 
@@ -349,8 +370,9 @@ def schema_defense(t):
 
 def schema_rolling(t):
     s = Schema("rolling", 860, 260, t["roll"])
-    lignes = [  # (début service, fin service, début arrêt, fin arrêt, début démarrage)
-        (0, 40, 40, 47, None), (0, 66, 66, 73, None), (40, 100, None, None, 18), (66, 100, None, None, 44)]
+    # (début service, fin service, début arrêt, fin arrêt, début démarrage) : A s'arrête, C démarre à sa place ;
+    # C prête, B s'arrête et D démarre. B sert seule pendant le démarrage de C, puis C pendant celui de D.
+    lignes = [(0, 20, 20, 30, None), (0, 48, 48, 58, None), (46, 100, None, None, 20), (74, 100, None, None, 48)]
     def X(p): return 200 + p * 6.4
     for i, (nom, (d, f, ad, af, dem)) in enumerate(zip(t["inst"], lignes)):
         y = 20 + i * 46
@@ -362,10 +384,10 @@ def schema_rolling(t):
         s.texte((X(d) + X(f)) / 2, y + 24, t["sert"], "t blanc", "middle")
         if ad is not None:
             s.brut(f'<rect x="{X(ad)}" y="{y + 6}" width="{X(af) - X(ad)}" height="26" rx="6" class="etat arret"/>')
-    s.texte(X(47) + 6, 20 + 0 * 46 + 24, t["arret"], "st")
+    s.texte(X(30) + 6, 20 + 0 * 46 + 24, t["arret"], "st")
     s.brut(f'<path d="M200,206 L{X(100)},206" class="f" marker-end="url(#rolling-p)"/>')
     s.texte(X(100), 222, t["temps"], "st", "end")
-    s.texte(200, 248, t["roll_note"], "t")
+    s.texte(20, 248, t["roll_note"], "t")
     return s.rendre()
 
 
@@ -474,6 +496,18 @@ h1 .sous{display:block;margin-top:.35rem;font-size:.78em;background:linear-gradi
 .n{flex:none;min-width:1.35rem;color:var(--accent);font-weight:750;font-variant-numeric:tabular-nums}
 /* le séparateur de partie, dans le texte */
 .partie-sep{margin:4.4rem 0 -1.8rem;padding-top:1rem;border-top:2px solid var(--trait);font-weight:800;font-size:1.1rem;color:var(--discret)}
+.partie-sep p{margin:.25rem 0 0;font-weight:400;font-size:.98rem;color:var(--discret)}
+/* le fil conducteur : la frise des étages sous le titre d'un chapitre */
+.fil{margin:-.35rem 0 1.15rem}
+.fil ol{list-style:none;display:flex;flex-wrap:wrap;align-items:center;gap:.3rem 0;margin:0;padding:0;font-size:.72rem;font-weight:650}
+.fil li{display:flex;align-items:center;margin:0}
+.fil li+li::before{content:"";width:.7rem;height:2px;background:var(--trait-fort);opacity:.6}
+.fil a{color:var(--discret);text-decoration:none;padding:.06rem .55rem;border-radius:999px;border:1px solid var(--trait);white-space:nowrap}
+.fil a:hover{color:var(--texte);border-color:var(--trait-fort)}
+.fil li.fait a{background:var(--code);color:var(--texte)}
+.fil li.ici a{background:var(--accent2);border-color:var(--accent2);color:var(--sur-accent)}
+.fil .compact{display:none;margin:0;font-size:.8rem;font-weight:750;color:var(--accent2)}
+@media (max-width:680px){.fil ol{display:none} .fil .compact{display:block}}
 /* le sommaire fixe, dans la marge (grand écran) ; le chapitre en cours s'allume (script) */
 .sommaire-lateral{display:none}
 .lat-haut{display:flex;flex-direction:column;gap:.1rem;margin:0 0 .5rem}
@@ -506,12 +540,11 @@ footer{padding-bottom:6rem}
 @media (max-width:1339px){.vers-haut{bottom:calc(4.7rem + env(safe-area-inset-bottom,0px))}}
 .tiroir[open] ~ .vers-haut{display:none}
 footer .retour-haut a{font-weight:650}
-/* la barre de progression de lecture, pilotée par le défilement, sans script (navigateurs récents ; ailleurs, rien ne s'affiche) */
-@supports (animation-timeline: scroll()){
-  nav.liens::after{content:"";position:absolute;left:0;bottom:-1px;height:3px;width:100%;background:var(--accent2);transform-origin:0 50%;
-    transform:scaleX(0);animation:progression linear both;animation-timeline:scroll(root)}
-  @keyframes progression{to{transform:scaleX(1)}}
-}
+/* la barre de progression de lecture, réglée par le script (--lu, de 0 à 1) ; sans script, elle reste vide.
+   Pas d'animation-timeline: scroll() : sur téléphone, la barre d'adresse qui apparaît et disparaît change la hauteur visible,
+   donc la course de défilement, et la barre reculait pendant qu'on avançait. */
+nav.liens::after{content:"";position:absolute;left:0;bottom:-1px;height:3px;width:100%;background:var(--accent2);transform-origin:0 50%;
+  transform:scaleX(var(--lu,0));will-change:transform}
 @media (prefers-reduced-motion:no-preference){html{scroll-behavior:smooth}}
 [id]{scroll-margin-top:4.6rem}
 section{margin:3.4rem 0 0;scroll-margin-top:4.6rem}
@@ -537,7 +570,16 @@ th{background:var(--code);font-weight:700} tr:last-child td{border-bottom:0}
 figure{margin:1.6rem 0;overflow-x:auto}
 figure svg.schema{min-width:640px}
 figcaption{font-size:.88rem;color:var(--discret);margin-top:.5rem;text-align:center}
+/* sur téléphone, un schéma est plus large que l'écran : on dit qu'il se fait glisser */
+@media (max-width:680px){
+  figure::before{display:block;position:sticky;left:0;width:max-content;font-size:.78rem;color:var(--discret);margin:0 0 .35rem}
+  :lang(fr) figure::before{content:"↔ faites glisser le schéma pour le voir en entier"}
+  :lang(en) figure::before{content:"↔ swipe the diagram to see all of it"}
+}
 ol.lecons li{margin:.5rem 0}
+/* le fil conducteur, en fin de chapitre : ce qui vient d'être réglé, et ce qui reste */
+.suite{margin:1.6rem 0 0;padding-left:1.6rem;position:relative;color:var(--discret);font-style:italic}
+.suite::before{content:"→";position:absolute;left:0;font-style:normal;color:var(--accent2);font-weight:700}
 footer{border-top:1px solid var(--trait);margin-top:4rem;padding:1.6rem 1.15rem 3rem;text-align:center;color:var(--discret);font-size:.9rem}
 footer .liens-pied a{margin:0 .4rem} footer .autre-langue a{font-weight:650}
 /* schémas */
@@ -570,6 +612,8 @@ svg .ech{stroke-width:2.2} svg .ech-0{stroke:#059669} svg .ech-1{stroke:#2563eb}
   .tableau.cartes td::before{content:attr(data-label);display:block;font-size:.7rem;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--discret)}
   .tableau.cartes td:first-child{font-size:1.02rem;padding-bottom:.4rem;margin-bottom:.2rem;border-bottom:1px solid var(--trait)}
   .tableau.cartes td:first-child::before{display:none}
+  .tableau.cartes td.nb:first-child::before{display:inline;content:attr(data-label) " : ";font-size:inherit;font-weight:400;letter-spacing:0;text-transform:none;color:var(--discret)}
+  .tableau.cartes td:empty{display:none}
 }
 """
 
@@ -582,7 +626,18 @@ def typographie_fr(contenu):
             continue
         m = re.sub(r" ([:;?!])", "\u202f\\1", m)
         m = m.replace("« ", "«\u00a0").replace(" »", "\u00a0»")
+        m = re.sub(r"(?<=\d) (?=\d{3}(?!\d))", "\u202f", m)          # 1 024, 32 768 : jamais coupés en fin de ligne
+        m = re.sub(r"(?<=\d) (?=[€%]|(?:Go|Gio|Mio|Kio|Mo|Ko|ms|s|h|min|vCPU|jetons?|mots?|bits?|centimes|jours)\b)", "\u00a0", m)   # 83 €, 15 jetons/s
         morceaux[i] = m
+    return "".join(morceaux)
+
+
+def typographie_en(contenu):
+    """En anglais, seulement le nombre et son unité : jamais séparés en fin de ligne."""
+    morceaux = re.split(r"(<pre[\s\S]*?</pre>|<code[\s\S]*?</code>|<[^>]+>)", contenu)
+    for i, m in enumerate(morceaux):
+        if m and not m.startswith("<"):
+            morceaux[i] = re.sub(r"(?<=\d) (?=(?:GB|GiB|MiB|KiB|MB|ms|s|vCPUs?|tokens?|words|bits?)\b)", "\u00a0", m)
     return "".join(morceaux)
 
 
@@ -596,7 +651,12 @@ def cartes(contenu):
 
         def ligne(r):
             rang = iter(tetes)
-            return re.sub(r"<td(?=[ >])", lambda _: f'<td data-label="{esc(next(rang, ""))}"', r.group(0))
+            rangee = re.sub(r"<td(?=[ >])", lambda _: f'<td data-label="{esc(next(rang, ""))}"', r.group(0))
+            # Première cellule qui n'est qu'un nombre (« 4 », « 12 ») : en fiche, elle garde le nom de sa colonne, sinon elle ne dit rien.
+            premiere = re.search(r"<td data-label=\"[^\"]*\">(.*?)</td>", rangee, re.S)
+            if premiere and re.fullmatch(r"[\d\s.,×~≈%€/-]+", re.sub(r"<[^>]+>", "", premiere.group(1)).strip() or "x"):
+                rangee = rangee.replace("<td data-label=", '<td class="nb" data-label=', 1)
+            return rangee
         bloc = re.sub(r"<tr>.*?</tr>", ligne, bloc, flags=re.S)
         return bloc.replace('<div class="tableau">', '<div class="tableau cartes">', 1)
     return re.sub(r'<div class="tableau"><table>.*?</table></div>', tableau, contenu, flags=re.S)
@@ -610,7 +670,42 @@ BOUTONS_COURTS = {
     "fr": [("📊 L'état du service en direct", "📊 État du service"), ("💻 Le code sur GitHub", "💻 Le code")],
     "en": [("📊 See the live service status", "📊 Live status"), ("💻 The code on GitHub", "💻 The code")],
 }
+# Le fil conducteur : le lab se construit étage par étage. Chaque chapitre de construction (4 à 16) dit à quel étage il se trouve.
+ETAGES = {
+    "fr": (["Socle", "Modèle", "Entrée", "API", "Routeur", "Chat", "Protection", "Supervision", "Exploitation"],
+           "Où en est la construction du lab", "Étage {} sur {} · {}"),
+    "en": (["Foundation", "Model", "Entry", "API", "Router", "Chat", "Protection", "Monitoring", "Operations"],
+           "How far the lab is built", "Layer {} of {} · {}"),
+}
+ETAGE_DU_CHAPITRE = {4: 0, 5: 1, 6: 1, 7: 2, 8: 3, 9: 4, 10: 5, 11: 5, 12: 6, 13: 6, 14: 7, 15: 8, 16: 8}
+ACCROCHES = {
+    "fr": ["Pourquoi ce lab, à quoi il ressemble, et de qui il s'inspire.", "Les machines, puis le modèle : ce sur quoi tout le reste repose.",
+           "De l'adresse publique jusqu'au chat : chaque étage ajouté au-dessus du modèle.", "Un lien public attire tout le monde : ce qui empêche d'entrer, de fuiter, d'abuser.",
+           "Le voir tourner, le mettre à jour sans le couper, savoir ce qu'il coûte.", "Ce qui m'a surpris, ce qu'il faudrait à grande échelle, comment le refaire, et ce que le lab ne fait pas."],
+    "en": ["Why this lab, what it looks like, and who inspired it.", "The machines, then the model: what everything else rests on.",
+           "From the public address up to the chat: each layer added on top of the model.", "A public link attracts everyone: what keeps people from getting in, leaking data or abusing it.",
+           "Watching it run, updating it without downtime, knowing what it costs.", "What surprised me, what large scale would need, how to rebuild it, and what the lab doesn't do."],
+}
 PILE = ["Kubernetes", "OpenTofu", "Envoy Gateway", "cert-manager", "LiteLLM", "llama.cpp", "Qwen3", "Open WebUI", "PostgreSQL + pgvector", "Redis", "Prometheus", "Grafana"]
+def fil_conducteur(langue, contenu):
+    """Sous le titre des chapitres 4 à 16 : la frise des étages, celui du chapitre en évidence, les précédents marqués comme faits."""
+    noms, titre, compact = ETAGES[langue]
+    premier = {}                                        # étage → id de son premier chapitre (cible du lien)
+    for ident, numero, _ in chapitres(contenu):
+        premier.setdefault(ETAGE_DU_CHAPITRE.get(int(numero)), ident)
+
+    def frise(m):
+        etage = ETAGE_DU_CHAPITRE.get(int(m.group(2)))
+        if etage is None:
+            return m.group(0)
+        items = "".join(
+            f'<li class="{"ici" if k == etage else "fait" if k < etage else "avenir"}"{" aria-current=" + chr(34) + "step" + chr(34) if k == etage else ""}>'
+            f'<a href="#{premier[k]}">{esc(nom)}</a></li>' for k, nom in enumerate(noms))
+        return (m.group(0) + f'\n  <nav class="fil" aria-label="{esc(titre)}"><ol>{items}</ol>'
+                f'<p class="compact">{esc(compact.format(etage + 1, len(noms), noms[etage]))}</p></nav>')
+    return MOTIF_CHAPITRE.sub(frise, contenu)
+
+
 ROMAINS = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"]
 MOTIF_CHAPITRE = re.compile(r'<section id="([a-z0-9-]+)">\s*<h2><span class="num">(\d+)</span>(.*?)</h2>', re.S)
 
@@ -640,7 +735,7 @@ def navigation(langue, contenu, minutes):
         courts = "".join(f'<li><a href="#{i}"><span class="n">{chap[i][0]}</span><span>{esc(c["courts"][i])}</span></a></li>' for i in ids)
         liste += f'<p class="lat-partie">{ROMAINS[k]} · {esc(nom)}</p><ol>{courts}</ol>'
         contenu = contenu.replace(f'<section id="{ids[0]}">',
-                                  f'<div class="partie-sep"><span>{etiquette}</span>{esc(nom)}</div>\n<section id="{ids[0]}">', 1)
+                                  f'<div class="partie-sep"><span>{etiquette}</span>{esc(nom)}<p>{esc(ACCROCHES[langue][k])}</p></div>\n<section id="{ids[0]}">', 1)
     sommaire = (f'<nav class="sommaire" id="sommaire" aria-label="{c["sommaire"]}">'
                 f'<p class="etiquette">{c["sommaire"]} · {c["lecture_txt"].format(minutes)}</p><div class="parties">{blocs}</div></nav>')
     contenu, n = re.subn(r'<nav class="sommaire".*?</nav>', lambda _: sommaire, contenu, count=1, flags=re.S)
@@ -659,9 +754,14 @@ var marge=document.querySelector('.sommaire-lateral');
 var tiroir=document.querySelector('.tiroir');
 var courant=document.querySelector('.tiroir .courant');
 var neutre=courant?courant.textContent:'';
-var actif=null,attente=0,versHaut=document.querySelector('.vers-haut');
+var actif=null,attente=0,versHaut=document.querySelector('.vers-haut'),barre=document.querySelector('nav.liens'),racine=document.documentElement;
+function progression(){
+// course fixe : hauteur du document moins la hauteur de la fenêtre AVEC barre d'adresse (clientHeight ne bouge pas quand elle se cache)
+var course=racine.scrollHeight-racine.clientHeight,y=scrollY;
+var p=course>0?y/course:1;if(y+innerHeight>=racine.scrollHeight-2)p=1;
+barre.style.setProperty('--lu',Math.min(1,Math.max(0,p)).toFixed(4))}
 function maj(){
-attente=0;if(versHaut)versHaut.classList.toggle('cache',scrollY<600);var id=null,seuil=innerHeight*0.3;
+attente=0;if(barre)progression();if(versHaut)versHaut.classList.toggle('cache',scrollY<600);var id=null,seuil=innerHeight*0.3;
 for(var i=0;i<sections.length;i++){if(sections[i].getBoundingClientRect().top<seuil)id=sections[i].id;else break}
 if(id===actif)return;actif=id;
 liens.forEach(function(a){a.classList.toggle('actif',a.getAttribute('href')==='#'+id)});
@@ -671,6 +771,7 @@ if(courant){var a=id&&document.querySelector('.tiroir-panneau a[href="#'+id+'"]'
 courant.textContent=a?a.textContent.replace(/^(\d+)/,'$1/'+sections.length+' · '):neutre}
 }
 addEventListener('scroll',function(){if(!attente)attente=requestAnimationFrame(maj)},{passive:true});
+addEventListener('resize',function(){if(!attente)attente=requestAnimationFrame(maj)},{passive:true});
 maj();
 if(tiroir){tiroir.addEventListener('click',function(e){if(e.target.closest('.tiroir-panneau a'))tiroir.open=false});
 tiroir.addEventListener('toggle',function(){var p=tiroir.querySelector('.tiroir-panneau'),a=p&&p.querySelector('a.actif');
@@ -686,8 +787,7 @@ EMPREINTE_SCRIPT = "'sha256-" + base64.b64encode(hashlib.sha256(SCRIPT.encode("u
 
 def page(langue, contenu, hote):
     c = LANGUES[langue]
-    if langue == "fr":
-        contenu = typographie_fr(contenu)
+    contenu = typographie_fr(contenu) if langue == "fr" else typographie_en(contenu)
     contenu = cartes(contenu)
     base = "https://" + hote
     url = base + c["chemin"]
@@ -695,6 +795,7 @@ def page(langue, contenu, hote):
     minutes = max(5, round(mots / 220))
     contenu = re.sub(r"\{\{schema:([a-z-]+)\}\}", lambda m: SCHEMAS[m.group(1)](L[langue]), contenu)
     contenu, marge, tiroir = navigation(langue, contenu, minutes)
+    contenu = fil_conducteur(langue, contenu)
     contenu = re.sub(r"(<h1>)(.+?[.!?])\s+(.+?)(</h1>)", lambda m: f'{m.group(1)}{m.group(2)} <span class="sous">{m.group(3)}</span>{m.group(4)}', contenu, count=1, flags=re.S)
     for long_, court in BOUTONS_COURTS[langue]:
         contenu = contenu.replace(f'>{long_}</a>', f'><span class="long">{long_}</span><span class="court" aria-hidden="true">{court}</span></a>', 1)
