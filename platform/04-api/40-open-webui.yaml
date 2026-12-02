@@ -253,7 +253,7 @@ data:
     """
     title: Attente sympathique et garde-fou (micro-lab)
     description: Affiche un message pendant que le modèle (sur CPU) lit la question, l'efface au premier mot. Pour les visiteurs, ne laisse passer que les paramètres utiles au chat, plafonne la longueur des réponses et le nombre de générations lancées d'un coup.
-    version: 3
+    version: 4
     """
     import random
     import time
@@ -321,8 +321,8 @@ data:
                 # Sans ce tri : 3 000 jetons obtenus avec max_tokens 1 et n_predict 3 000 ; n: 4 occupait quatre places.
                 body = nettoyer(body)
                 if await trop_d_un_coup(__request__, utilisateur.get("id")):
-                    raise Exception("Deux réponses à la fois au plus : réessayez dans quelques secondes. "
-                                    "(Two replies at a time at most: try again in a few seconds.)")
+                    raise Exception("Deux réponses lancées en trois secondes au plus : réessayez dans quelques secondes. "
+                                    "(At most two replies started within three seconds: try again in a few seconds.)")
             if __event_emitter__:
                 message = random.choice(MESSAGES)
                 if "reflexion" in str(body.get("model", "")):

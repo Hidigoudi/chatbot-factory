@@ -99,8 +99,8 @@ spec:
           method: POST
         # Audit du 02/12 : la liste des fonctions donne l'identifiant de l'administrateur (auteur du filtre), et
         # /users/<id>/info donnait son e-mail, son rôle et sa dernière activité. On ferme la seconde, que l'interface d'un invité
-        # n'appelle jamais. Pas la première : refusée, l'interface n'envoyait plus aucun message (vu dans un navigateur, corrigé
-        # dans la minute). Les avatars (/users/<id>/profile/image) restent ouverts.
+        # n'appelle jamais. Pas la première : refusée, l'interface n'envoyait plus aucun message (vu dans un navigateur ; environ
+        # cinq minutes en production avant l'annulation). Les avatars (/users/<id>/profile/image) restent ouverts.
         - path: { type: RegularExpression, value: "/api/v1/users/[0-9a-fA-F-]{36}/(info|active)/?" }
       filters:
         - type: ExtensionRef

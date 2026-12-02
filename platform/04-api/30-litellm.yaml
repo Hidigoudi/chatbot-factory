@@ -88,8 +88,8 @@ data:
         - { qwen3-4b-reflexion: [qwen3-0.6b] }
         - { qwen3-4b-effort-192: [qwen3-0.6b] }
         - { qwen3-0.6b: [qwen3-4b] }
-      allowed_fails: 1          # un échec suffit à écarter le modèle
-      cooldown_time: 20         # pendant 20 s
+      allowed_fails: 1          # un échec est toléré (la requête part au repli) ; au deuxième en 20 s, le modèle est écarté
+      cooldown_time: 20         # pendant 20 s (ses deux copies : LiteLLM ne voit qu'un Service)
 
     general_settings:
       master_key: os.environ/LITELLM_MASTER_KEY      # depuis un Secret

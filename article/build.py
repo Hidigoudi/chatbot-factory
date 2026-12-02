@@ -42,7 +42,7 @@ LANGUES = {
         "nom_langue": "Français", "titre_langue": "Lire en français", "groupe_langue": "Langue de l'article",
         "autre_langue": ("Read this article in English →", "/article/en/"), "pied": "Écrit en décembre 2026. Le lab tourne jusqu'à la fin du mois.",
         "lecture": "min de lecture", "apercu_sous": "Kubernetes · CPU sans GPU · quotas · routeur · sécurité · supervision",
-        "apercu_puces": ["≈ 14 jetons/s sur CPU", "10 personnes à la fois, 0 erreur", "2 modèles routés", "≈ 83 € les 30 jours"],
+        "apercu_puces": ["≈ 14 jetons/s sur CPU", "10 personnes à la fois, 0 erreur", "2 modèles routés", "≤ 85 € les 30 jours"],
     },
     "en": {
         "fichier": "index-en.html", "chemin": "/article/en/", "locale": "en_US",
@@ -66,7 +66,7 @@ LANGUES = {
         "nom_langue": "English", "titre_langue": "Read in English", "groupe_langue": "Article language",
         "autre_langue": ("Lire cet article en français →", "/article/"), "pied": "Written in December 2026. The lab runs until the end of the month.",
         "lecture": "min read", "apercu_sous": "Kubernetes · CPU, no GPU · quotas · router · security · monitoring",
-        "apercu_puces": ["≈ 14 tokens/s on CPU", "10 people at once, 0 errors", "2 routed models", "≈ €83 per 30 days"],
+        "apercu_puces": ["≈ 14 tokens/s on CPU", "10 people at once, 0 errors", "2 routed models", "≤ €85 per 30 days"],
     },
 }
 
@@ -116,7 +116,7 @@ class Schema:
 L = {  # libellés des schémas
     "fr": {
         "arch": "Architecture du micro-lab", "visiteur": "Visiteur", "navigateur": "navigateur", "lb": "Load balancer", "lb_s": "Infomaniak · IP publique",
-        "gw": "Envoy Gateway", "gw_s": "HTTPS · routes · liste blanche · plafonds", "z_edge": "entrée", "owui_route": "/api · /ws", "z_llm": "espace « llm »", "z_mon": "espace « monitoring »",
+        "gw": "Envoy Gateway", "gw_s": "HTTPS · routes · liste blanche · plafonds", "z_edge": "entrée · proxys dans « envoy-gateway-system »", "owui_route": "/api · /ws", "z_llm": "espace « llm »", "z_mon": "espace « monitoring »",
         "z_site": "espace « site »", "invite": "Service invité", "invite_s": "compte jetable", "owui": "Open WebUI ×2", "owui_s": "le chat, sans état",
         "litellm": "LiteLLM ×2", "litellm_s": "clés · quotas · routeur", "pg": "PostgreSQL", "pg_s": "+ pgvector", "redis": "Redis ×2", "redis_s": "chat · compteurs LiteLLM",
         "m06": "Qwen3-0.6B", "m06_s": "rapide · pool inference", "m4": "Qwen3-4B ×2", "m4_s": "principal · pool inference", "emb": "Embeddings", "emb_s": "Qwen3-Embedding",
@@ -128,17 +128,17 @@ L = {  # libellés des schémas
                      ("Nœud system 2", ["Envoy · Open WebUI · LiteLLM · invité · article", "+ PostgreSQL · Redis du chat · Redis de LiteLLM"])],
         "noeuds_i": [("Nœud inference 1", ["Qwen3-4B, copie 1 · 3 cœurs, 9 Gio réservés", "+ Qwen3-0.6B (priorité basse)"]),
                      ("Nœud inference 2", ["Qwen3-4B, copie 2 · 3 cœurs, 9 Gio réservés", "+ embeddings (priorité basse)"])],
-        "ns": "Espaces de noms (Pod Security « restricted ») :",
+        "ns": "Pod Security « restricted » :", "ns_base": "« baseline » : envoy-gateway-system, cert-manager",
         "prefill": "Lecture puis écriture", "pf": "Lecture de la question (prefill)", "pf_s": "tout d'un coup : du calcul", "ttft": "premier mot (TTFT)",
         "dec": "Écriture (decode) : un jeton à la fois, chacun relit tout le modèle en mémoire", "jetons": ["Le", " modèle", " écrit", " un", " jeton", " à", " la", " fois", "…"],
-        "bp": "Vitesse × taille : la bande passante mémoire", "bp_l": "≈ 38 Go/s : la mémoire relue par seconde",
+        "bp": "Vitesse × taille : la bande passante mémoire", "bp_l": "≈ 38 Go/s : la mémoire relue par seconde, avec 3 cœurs",
         "bp1": "Qwen3-4B · Q4_K_M (≈ 5 bits) · 2,50 Go", "bp2": "Qwen3-1.7B · Q8_0 (≈ 8,5 bits) · 1,83 Go", "bp1_v": "15,2 jetons/s × 2,50 Go = 38,0 Go/s", "bp2_v": "20,5 jetons/s × 1,83 Go = 37,5 Go/s",
         "rt": "Le routeur de complexité", "q": "Votre question", "score": "Score de complexité", "score_s": "règles locales, < 1 ms",
-        "tiers": [("SIMPLE", "Qwen3-0.6B, sans réflexion", "moins de 24 caractères, ou « traduis », « translate »"),
-                  ("MEDIUM", "Qwen3-4B, sans réflexion", "le reste : questions courantes et techniques"),
-                  ("COMPLEX", "Qwen3-4B + 192 jetons de réflexion", "du code : « fonction », « Python », « SQL »…"),
-                  ("REASONING", "Qwen3-4B + 512 jetons de réflexion", "2 marqueurs ou plus : « étape par étape », « démontre »…")],
-        "replis": "Repli : si le 4B échoue (ses deux copies en panne), le 0,6B répond à sa place",
+        "tiers": [("SIMPLE", "Qwen3-0.6B, sans réflexion", "court ou « traduis », sans mot-clé de code ni de raisonnement"),
+                  ("MEDIUM", "Qwen3-4B, sans réflexion", "le reste, dont un seul mot-clé de code ou de raisonnement"),
+                  ("COMPLEX", "Qwen3-4B + 192 jetons de réflexion", "au moins deux mots-clés de code"),
+                  ("REASONING", "Qwen3-4B + 512 jetons de réflexion", "au moins deux marqueurs : « étape par étape », « démontre »…")],
+        "replis": "Repli : si le 4B échoue, le 0,6B répond à sa place ; deux échecs en 20 s écartent le 4B pendant 20 s",
         "inv": "Le parcours d'un visiteur", "lanes": ["Navigateur", "Passerelle + service invité", "Open WebUI"],
         "msgs": ["GET /  (pas de session)", "crée un compte jetable", "session (jeton)", "« Préparation… » : enregistre la session",
                  "GET /  (avec la session)", "session valable ?", "oui : page du chat", "POST inscription directe", "403 : refusé"],
@@ -146,10 +146,10 @@ L = {  # libellés des schémas
                                                        ("2 · Applications", "clés, quotas, filtre du chat, CORS strict"),
                                                        ("3 · Réseau", "refus par défaut, seuls les flux utiles"),
                                                        ("4 · Pods applicatifs", "non-root, lecture seule, sans jeton d'API"),
-                                                       ("5 · Chaîne d'approvisionnement", "empreintes, sha256, signatures")], "coeur": "données et modèles",
+                                                       ("5 · Chaîne d'approvisionnement", "empreintes, sha256, signature vérifiée une fois, à la main")], "coeur": "données et modèles",
         "roll": "La mise à jour progressive, une instance à la fois", "inst": ["instance A (ancienne)", "instance B (ancienne)", "instance C (nouvelle)", "instance D (nouvelle)"],
         "demarre": "démarre", "sert": "sert", "arret": "s'arrête en douceur", "temps": "temps →",
-        "roll_note": "maxSurge 0 : toujours au moins une instance prête · mesuré en production : 0 échec",
+        "roll_note": "maxSurge 0, maxUnavailable 1 : jamais plus d'une instance arrêtée · mesuré en production : 0 échec",
         "ech": "Passer à l'échelle : ce qui casse en premier, et la réponse",
         "ech_tetes": ["PALIER DE TRAFIC ↓", "CE QUI CASSE EN PREMIER", "LA RÉPONSE"],
         "ech_lignes": [
@@ -167,7 +167,7 @@ L = {  # libellés des schémas
     },
     "en": {
         "arch": "Micro-lab architecture", "visiteur": "Visitor", "navigateur": "browser", "lb": "Load balancer", "lb_s": "Infomaniak · public IP",
-        "gw": "Envoy Gateway", "gw_s": "HTTPS · routes · allowlist · limits", "z_edge": "entrance", "owui_route": "/api · /ws", "z_llm": "\"llm\" namespace", "z_mon": "\"monitoring\" namespace",
+        "gw": "Envoy Gateway", "gw_s": "HTTPS · routes · allowlist · limits", "z_edge": "entrance · proxies in \"envoy-gateway-system\"", "owui_route": "/api · /ws", "z_llm": "\"llm\" namespace", "z_mon": "\"monitoring\" namespace",
         "z_site": "\"site\" namespace", "invite": "Guest service", "invite_s": "throwaway account", "owui": "Open WebUI ×2", "owui_s": "the chat, stateless",
         "litellm": "LiteLLM ×2", "litellm_s": "keys · quotas · router", "pg": "PostgreSQL", "pg_s": "+ pgvector", "redis": "Redis ×2", "redis_s": "chat · LiteLLM counters",
         "m06": "Qwen3-0.6B", "m06_s": "fast · inference pool", "m4": "Qwen3-4B ×2", "m4_s": "main · inference pool", "emb": "Embeddings", "emb_s": "Qwen3-Embedding",
@@ -179,17 +179,17 @@ L = {  # libellés des schémas
                      ("system node 2", ["Envoy · Open WebUI · LiteLLM · guest · article", "+ PostgreSQL · chat Redis · LiteLLM Redis"])],
         "noeuds_i": [("inference node 1", ["Qwen3-4B, copy 1 · 3 cores, 9 GiB reserved", "+ Qwen3-0.6B (low priority)"]),
                      ("inference node 2", ["Qwen3-4B, copy 2 · 3 cores, 9 GiB reserved", "+ embeddings (low priority)"])],
-        "ns": "Namespaces (Pod Security \"restricted\"):",
+        "ns": "Pod Security \"restricted\":", "ns_base": "\"baseline\": envoy-gateway-system, cert-manager",
         "prefill": "Reading, then writing", "pf": "Reading the question (prefill)", "pf_s": "all at once: compute", "ttft": "first word (TTFT)",
         "dec": "Writing (decode): one token at a time, each one rereads the whole model from memory", "jetons": ["The", " model", " writes", " one", " token", " at", " a", " time", "…"],
-        "bp": "Speed × size: memory bandwidth", "bp_l": "≈ 38 GB/s: memory reread per second",
+        "bp": "Speed × size: memory bandwidth", "bp_l": "≈ 38 GB/s: memory reread per second, with 3 cores",
         "bp1": "Qwen3-4B · Q4_K_M (≈ 5 bits) · 2.50 GB", "bp2": "Qwen3-1.7B · Q8_0 (≈ 8.5 bits) · 1.83 GB", "bp1_v": "15.2 tokens/s × 2.50 GB = 38.0 GB/s", "bp2_v": "20.5 tokens/s × 1.83 GB = 37.5 GB/s",
         "rt": "The complexity router", "q": "Your question", "score": "Complexity score", "score_s": "local rules, < 1 ms",
-        "tiers": [("SIMPLE", "Qwen3-0.6B, no reasoning", "under 24 characters, or \"translate\", \"traduis\""),
-                  ("MEDIUM", "Qwen3-4B, no reasoning", "the rest: everyday and technical questions"),
-                  ("COMPLEX", "Qwen3-4B + 192 reasoning tokens", "code: \"function\", \"Python\", \"SQL\"…"),
-                  ("REASONING", "Qwen3-4B + 512 reasoning tokens", "2 or more markers: \"step by step\", \"think through\"…")],
-        "replis": "Fallback: if the 4B fails (both copies down), the 0.6B answers instead",
+        "tiers": [("SIMPLE", "Qwen3-0.6B, no reasoning", "short or \"translate\", with no code or reasoning keyword"),
+                  ("MEDIUM", "Qwen3-4B, no reasoning", "the rest, including a single code or reasoning keyword"),
+                  ("COMPLEX", "Qwen3-4B + 192 reasoning tokens", "at least two code keywords"),
+                  ("REASONING", "Qwen3-4B + 512 reasoning tokens", "at least two markers: \"step by step\", \"think through\"…")],
+        "replis": "Fallback: if the 4B fails, the 0.6B answers instead; two failures within 20 s set the 4B aside for 20 s",
         "inv": "A visitor's journey", "lanes": ["Browser", "Gateway + guest service", "Open WebUI"],
         "msgs": ["GET /  (no session)", "creates a throwaway account", "session (token)", "\"Getting ready…\": stores the session",
                  "GET /  (with the session)", "session valid?", "yes: the chat page", "POST direct sign-up", "403: refused"],
@@ -197,10 +197,10 @@ L = {  # libellés des schémas
                                               ("2 · Applications", "keys, quotas, chat filter, strict CORS"),
                                               ("3 · Network", "default deny, only the flows that are needed"),
                                               ("4 · Application pods", "non-root, read-only, no API token"),
-                                              ("5 · Supply chain", "digests, sha256, signatures")], "coeur": "data and models",
+                                              ("5 · Supply chain", "digests, sha256, signature checked once, by hand")], "coeur": "data and models",
         "roll": "The rolling update, one instance at a time", "inst": ["instance A (old)", "instance B (old)", "instance C (new)", "instance D (new)"],
         "demarre": "starting", "sert": "serving", "arret": "graceful stop", "temps": "time →",
-        "roll_note": "maxSurge 0: always at least one ready instance · measured in production: 0 failures",
+        "roll_note": "maxSurge 0, maxUnavailable 1: never more than one instance down · measured in production: 0 failures",
         "ech": "Scaling up: what breaks first, and the answer",
         "ech_tetes": ["TRAFFIC LEVEL ↓", "WHAT BREAKS FIRST", "THE ANSWER"],
         "ech_lignes": [
@@ -287,11 +287,12 @@ def schema_cluster(t):
     for i, (titre, lignes) in enumerate(t["noeuds_i"]):
         noeud(451, 150 + i * 110, titre, lignes, "b fort")
     s.texte(30, 409, t["ns"], "st")
-    x = 300
-    for nom, teinte in (("edge", "edge"), ("llm", "llm"), ("monitoring", "mon"), ("site", "site")):
+    x = 222
+    for nom, teinte in (("llm", "llm"), ("monitoring", "mon"), ("site", "site")):
         w = 18 + 8.2 * len(nom)
         s.brut(f'<rect x="{x}" y="394" width="{w}" height="22" rx="11" class="z z-{teinte}"/><text x="{x + w / 2}" y="409" text-anchor="middle" class="st">{nom}</text>')
         x += w + 10
+    s.texte(x + 14, 409, t["ns_base"], "st")
     return s.rendre()
 
 
@@ -407,15 +408,420 @@ def schema_echelle(t):
     return s.rendre()
 
 
+# Libellés des schémas ajoutés le 2 décembre (soir) : un visuel par chapitre, chiffres mesurés ou lus dans le code.
+L2 = {
+    "fr": {
+        "traj": "Le trajet d'un message, de l'onglet au modèle et retour",
+        "traj_etapes": [("Navigateur", "votre question", "+ jeton de session", "chap. 10"),
+                        ("Load balancer", "une seule adresse", "publique", "chap. 7"),
+                        ("Envoy Gateway", "HTTPS, routes,", "liste blanche", "chap. 7 · 13"),
+                        ("Open WebUI", "votre session,", "le filtre visiteur", "chap. 10 · 13"),
+                        ("LiteLLM", "clé, quotas,", "choix du modèle", "chap. 8 · 9"),
+                        ("llama.cpp", "une place libre,", "≈ 14 jetons/s", "chap. 5 · 6")],
+        "traj_retour": "la réponse revient jeton par jeton (streaming) et s'affiche par le websocket",
+        "pl": "Dix places de calcul, et la onzième requête refusée tout de suite",
+        "pl_litellm": "LiteLLM", "pl_litellm_s": "clé du chat : 10 à la fois",
+        "pl_groupes": [("Qwen3-4B · copie 1", 4, "4 places · 4 096 jetons chacune"), ("Qwen3-4B · copie 2", 4, "4 places · 4 096 jetons chacune"),
+                       ("Qwen3-0.6B", 2, "2 places · 4 096 jetons chacune")],
+        "pl_refus": "11ᵉ requête : 429 tout de suite, avec « retry-after »", "pl_11": "11ᵉ",
+        "mem": "La mémoire d'une copie du 4B, mesurée", "mem_unite": "Go",
+        "mem_segs": [("poids", "2,50 Go"), ("cache KV", "2,42 Go"), ("tampons ≈ 0,35 Go", ""), ("cache de fichiers 2,23 Go", "")],
+        "mem_req": "9 Gi réservés (requests)", "mem_lim": "limite : 10 Gi", "mem_propre": "mémoire propre : 5,26 Go",
+        "mem_total": "7,5 Go en tout", "mem_places": "Les 16 384 jetons du cache KV, partagés en 4 places",
+        "mem_place": "place", "mem_place_s": "4 096 jetons · 576 Mio",
+        "mem_note": "Une place = une conversation : historique, question et réponse (1 024 jetons au plus) compris.",
+        "portes": "Ce que la passerelle fait de chaque requête",
+        "portes_racine": ("Envoy Gateway", "requête HTTPS"),
+        "portes_chemins": [(("/article/", None), ("nginx", "cet article"), False), (("/status/", None), ("Grafana", "sa propre liste blanche"), False),
+                           (("/v1/…", "4 chemins seulement"), ("LiteLLM", "clé exigée"), False)],
+        "portes_chat": ("tout le reste", "le chat"),
+        "portes_methodes": [(("/ et /auth", None), ("service invité", "compte jetable"), False),
+                            (("GET, HEAD, /ws", "lire, ouvrir le websocket"), ("Open WebUI", None), False),
+                            (("POST listé", "message, fin, arrêt"), ("Open WebUI", "> 256 Kio : 413"), False),
+                            (("POST fuseau horaire", "sa propre route"), ("Open WebUI", "> 1 Kio : 413"), False),
+                            (("chemin refusé", "inscription, comptes, audio…"), ("403", "refusé"), True),
+                            (("toute autre écriture", None), ("404", "aucune route"), True)],
+        "ia": "Sans passerelle d'API, puis avec",
+        "ia_sans": "Sans passerelle d'API", "ia_avec": "Avec une passerelle d'API",
+        "ia_apps": ["Le chat", "La recherche", "Un script (API)"], "ia_modeles": ["Qwen3-4B", "Qwen3-0.6B", "Embeddings"],
+        "ia_gw": "LiteLLM", "ia_gw_s": ["clés · quotas", "routeur · replis", "comptes"],
+        "ia_note_sans": ["9 liaisons : chaque application gère", "ses clés, quotas, replis et adresses"],
+        "ia_note_avec": ["6 liaisons, une seule configuration :", "on change de modèle sans toucher aux applications"],
+        "rag": "Le RAG : indexer une fois, puis chercher à chaque question",
+        "rag_l1": "1 · Indexer un document", "rag_l2": "2 · Répondre à une question",
+        "rag_doc": "Document", "rag_pass": "Passages", "rag_pass_s": "le texte découpé", "rag_emb": "Embeddings", "rag_emb_s": "Qwen3-Embedding-0.6B",
+        "rag_pg": "PostgreSQL + pgvector", "rag_pg_s": "un vecteur par passage", "rag_vec": "1 024 nombres",
+        "rag_q": "Question", "rag_cherche": "Recherche", "rag_cherche_s": "les plus proches", "rag_proche": "vecteurs proches ?",
+        "rag_llm": "Qwen3-4B", "rag_llm_s": "question + passages", "rag_rep": "Réponse",
+        "rag_ex": ["Mesuré : « Comment installer un cluster Kubernetes ? » est à 0,80 de « Les étapes pour déployer Kubernetes »,",
+                   "et à 0,36 de « Recette de la tarte aux pommes » (similarité cosinus, de -1 à 1)."],
+        "rag_ferme": "fermé au public : l'envoi de documents est refusé (403)",
+        "ent": "Quatre étages de limites, de la porte au moteur",
+        "ent_etages": [("1 · La passerelle (Envoy, 2 instances)", "liste blanche des écritures · 30 messages/min · 256 Kio par requête, par instance", "au-delà : 404, 413, 429 ou 503"),
+                       ("2 · Le chat (son filtre)", "liste blanche des paramètres · 1 024 jetons par réponse · 2 générations / 3 s par compte", "au-delà : refus, avec un message"),
+                       ("3 · LiteLLM (la clé du chat)", "240 requêtes/min · 10 à la fois · paramètres du moteur écartés", "au-delà : 429 tout de suite"),
+                       ("4 · llama.cpp", "10 places · 4 096 jetons de contexte par place", "toutes prises : la requête attend")],
+        "sup": "La supervision : qui lit quoi, et ce qui reste fermé",
+        "sup_sources": [("Moteurs ×3 + embeddings", "vitesse, places, file"), ("LiteLLM ×2", "requêtes, erreurs, latence"), ("4 sondes", "le site, comme un visiteur")],
+        "sup_prom": "Prometheus", "sup_prom_s": ["privé, sans route publique", "lit 11 cibles toutes les 5 s"],
+        "sup_regles": "13 règles d'alerte", "sup_regles_s": ["copie manquante, saturation,", "certificat, vitesse…"],
+        "sup_graf": "Grafana", "sup_graf_s": "public, lecture seule", "sup_vis": "Visiteur", "sup_vis_s": "/status/",
+        "sup_pas_route": "aucune route : 404", "sup_ecrire": "écrire : 404",
+        "cout": "Ce que coûte le lab, et ce qu'il reste",
+        "cout_h": "Par heure : ≈ 0,12 €, prix catalogue hors TVA",
+        "cout_postes": [("2 nœuds « system »", "0,0398 €/h", 0.0398, "c-sys"), ("2 nœuds « inference »", "0,0510 €/h", 0.0510, "c-inf"),
+                        ("load balancer", "≈ 0,025 €/h", 0.0250, "c-lb")],
+        "cout_30": "Sur 30 jours : 80 à 85 €, sur les 300 € de crédits offerts", "cout_conso": "80-85 €", "cout_reste": "reste ≈ 215 €",
+        "cout_axe": ["0 €", "100 €", "200 €", "300 €"],
+        "ch": "Le test de charge, avant et après le doublement du 4B",
+        "ch_leg": ["servis", "refusés (« occupé »)", "coupés"],
+        "ch_panneaux": [("Rafale : 12 messages envoyés à la même seconde", 12,
+                         [("Avant · 1 copie du 4B, 2 places", (5, 6, 1), "5 servis · 6 refusés · 1 coupé"),
+                          ("Après · 2 copies × 4 places", (10, 2, 0), "10 servis · 2 refusés · 0 coupé · 1er mot en 3,2 s")]),
+                        ("Usage réaliste : 10 personnes actives pendant 4 minutes", 32,
+                         [("Avant", (20, 8, 3), "20 servis · 8 refusés · 3 coupés · 1er mot en 36 s"),
+                          ("Après", (32, 0, 0), "32 servis · 0 refusé · 0 coupé · 1er mot en 1,0 s")])],
+        "ch_note": "1er mot : délai médian avant le premier mot de la réponse.",
+    },
+    "en": {
+        "traj": "A message's journey, from the tab to the model and back",
+        "traj_etapes": [("Browser", "your question", "+ session token", "ch. 10"),
+                        ("Load balancer", "a single public", "address", "ch. 7"),
+                        ("Envoy Gateway", "HTTPS, routes,", "allowlist", "ch. 7 · 13"),
+                        ("Open WebUI", "your session,", "the visitor filter", "ch. 10 · 13"),
+                        ("LiteLLM", "key, quotas,", "model choice", "ch. 8 · 9"),
+                        ("llama.cpp", "a free slot,", "≈ 14 tokens/s", "ch. 5 · 6")],
+        "traj_retour": "the answer comes back token by token (streaming) and is displayed over the websocket",
+        "pl": "Ten compute slots, and the eleventh request refused at once",
+        "pl_litellm": "LiteLLM", "pl_litellm_s": "chat key: 10 at a time",
+        "pl_groupes": [("Qwen3-4B · copy 1", 4, "4 slots · 4,096 tokens each"), ("Qwen3-4B · copy 2", 4, "4 slots · 4,096 tokens each"),
+                       ("Qwen3-0.6B", 2, "2 slots · 4,096 tokens each")],
+        "pl_refus": "11th request: 429 at once, with \"retry-after\"", "pl_11": "11th",
+        "mem": "The memory of one copy of the 4B, measured", "mem_unite": "GB",
+        "mem_segs": [("weights", "2.50 GB"), ("KV cache", "2.42 GB"), ("buffers ≈ 0.35 GB", ""), ("file cache 2.23 GB", "")],
+        "mem_req": "9 GiB reserved (requests)", "mem_lim": "limit: 10 GiB", "mem_propre": "own memory: 5.26 GB",
+        "mem_total": "7.5 GB in all", "mem_places": "The 16,384 tokens of the KV cache, split into 4 slots",
+        "mem_place": "slot", "mem_place_s": "4,096 tokens · 576 MiB",
+        "mem_note": "One slot = one conversation: history, question and answer (1,024 tokens at most) included.",
+        "portes": "What the gateway does with each request",
+        "portes_racine": ("Envoy Gateway", "HTTPS request"),
+        "portes_chemins": [(("/article/", None), ("nginx", "this article"), False), (("/status/", None), ("Grafana", "its own allowlist"), False),
+                           (("/v1/…", "only 4 paths"), ("LiteLLM", "key required"), False)],
+        "portes_chat": ("everything else", "the chat"),
+        "portes_methodes": [(("/ and /auth", None), ("guest service", "throwaway account"), False),
+                            (("GET, HEAD, /ws", "read, open the websocket"), ("Open WebUI", None), False),
+                            (("listed POST", "message, done, stop"), ("Open WebUI", "> 256 KiB: 413"), False),
+                            (("time zone POST", "its own route"), ("Open WebUI", "> 1 KiB: 413"), False),
+                            (("refused path", "sign-up, accounts, audio…"), ("403", "refused"), True),
+                            (("any other write", None), ("404", "no route"), True)],
+        "ia": "Without an API gateway, then with one",
+        "ia_sans": "Without an API gateway", "ia_avec": "With an API gateway",
+        "ia_apps": ["The chat", "Search", "A script (API)"], "ia_modeles": ["Qwen3-4B", "Qwen3-0.6B", "Embeddings"],
+        "ia_gw": "LiteLLM", "ia_gw_s": ["keys · quotas", "router · fallbacks", "accounting"],
+        "ia_note_sans": ["9 connections: every application handles", "its own keys, quotas, fallbacks and addresses"],
+        "ia_note_avec": ["6 connections, one configuration:", "change models without touching the applications"],
+        "rag": "RAG: index once, then search on every question",
+        "rag_l1": "1 · Indexing a document", "rag_l2": "2 · Answering a question",
+        "rag_doc": "Document", "rag_pass": "Passages", "rag_pass_s": "the text, split", "rag_emb": "Embeddings", "rag_emb_s": "Qwen3-Embedding-0.6B",
+        "rag_pg": "PostgreSQL + pgvector", "rag_pg_s": "one vector per passage", "rag_vec": "1,024 numbers",
+        "rag_q": "Question", "rag_cherche": "Search", "rag_cherche_s": "the closest ones", "rag_proche": "close vectors?",
+        "rag_llm": "Qwen3-4B", "rag_llm_s": "question + passages", "rag_rep": "Answer",
+        "rag_ex": ["Measured: \"How do I install a Kubernetes cluster?\" scores 0.80 against \"The steps to deploy Kubernetes\",",
+                   "and 0.36 against \"Apple pie recipe\" (cosine similarity, from -1 to 1)."],
+        "rag_ferme": "closed to the public: uploading documents is refused (403)",
+        "ent": "Four layers of limits, from the door to the engine",
+        "ent_etages": [("1 · The gateway (Envoy, 2 instances)", "write allowlist · 30 messages/min · 256 KiB per request, per instance", "beyond: 404, 413, 429 or 503"),
+                       ("2 · The chat (its filter)", "parameter allowlist · 1,024 tokens per answer · 2 generations / 3 s per account", "beyond: refused, with a message"),
+                       ("3 · LiteLLM (the chat's key)", "240 requests/min · 10 at a time · engine parameters dropped", "beyond: 429 at once"),
+                       ("4 · llama.cpp", "10 slots · 4,096 tokens of context per slot", "all taken: the request waits")],
+        "sup": "Monitoring: who reads what, and what stays closed",
+        "sup_sources": [("Engines ×3 + embeddings", "speed, slots, queue"), ("LiteLLM ×2", "requests, errors, latency"), ("4 probes", "the site, like a visitor")],
+        "sup_prom": "Prometheus", "sup_prom_s": ["private, no public route", "reads 11 targets every 5 s"],
+        "sup_regles": "13 alert rules", "sup_regles_s": ["missing copy, saturation,", "certificate, speed…"],
+        "sup_graf": "Grafana", "sup_graf_s": "public, read-only", "sup_vis": "Visitor", "sup_vis_s": "/status/",
+        "sup_pas_route": "no route: 404", "sup_ecrire": "write: 404",
+        "cout": "What the lab costs, and what's left",
+        "cout_h": "Per hour: ≈ €0.12, list price excluding VAT",
+        "cout_postes": [("2 \"system\" nodes", "€0.0398/h", 0.0398, "c-sys"), ("2 \"inference\" nodes", "€0.0510/h", 0.0510, "c-inf"),
+                        ("load balancer", "≈ €0.025/h", 0.0250, "c-lb")],
+        "cout_30": "Over 30 days: €80 to €85, out of the €300 of credits on offer", "cout_conso": "€80-85", "cout_reste": "≈ €215 left",
+        "cout_axe": ["€0", "€100", "€200", "€300"],
+        "ch": "The load test, before and after doubling the 4B",
+        "ch_leg": ["served", "refused (\"busy\")", "cut off"],
+        "ch_panneaux": [("Burst: 12 messages sent in the same second", 12,
+                         [("Before · 1 copy of the 4B, 2 slots", (5, 6, 1), "5 served · 6 refused · 1 cut off"),
+                          ("After · 2 copies × 4 slots", (10, 2, 0), "10 served · 2 refused · 0 cut off · first word in 3.2 s")]),
+                        ("Realistic use: 10 active people for 4 minutes", 32,
+                         [("Before", (20, 8, 3), "20 served · 8 refused · 3 cut off · first word in 36 s"),
+                          ("After", (32, 0, 0), "32 served · 0 refused · 0 cut off · first word in 1.0 s")])],
+        "ch_note": "First word: median delay before the first word of the answer.",
+    },
+}
+for _l in L:
+    L[_l].update(L2[_l])
+
+
+def schema_trajet(t):
+    """Six étapes, de gauche à droite, et le retour en streaming par-dessous."""
+    s = Schema("trajet", 860, 214, t["traj"])
+    w, g, y, h = 122, 21, 14, 112
+    for i, (titre, l1, l2, chap) in enumerate(t["traj_etapes"]):
+        x = 10 + i * (w + g)
+        cx = x + w / 2
+        s.brut(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="10" class="b{" fort" if i in (2, 4) else ""}"/>')
+        s.brut(f'<circle cx="{cx}" cy="{y + 20}" r="11" class="pastille"/><text x="{cx}" y="{y + 24.5}" text-anchor="middle" class="t sur">{i + 1}</text>')
+        s.texte(cx, y + 52, titre, "t", "middle")
+        s.texte(cx, y + 70, l1, "st", "middle")
+        s.texte(cx, y + 85, l2, "st", "middle")
+        s.texte(cx, y + 103, chap, "fe", "middle")
+        if i < 5:
+            s.fleche([(x + w + 1, y + h / 2), (x + w + g - 2, y + h / 2)])
+    dernier = 10 + 5 * (w + g) + w / 2
+    s.fleche([(dernier, y + h), (dernier, 162), (10 + w / 2, 162), (10 + w / 2, y + h + 3)], classe="f jeton")
+    s.texte(430, 186, t["traj_retour"], "st", "middle")
+    return s.rendre()
+
+
+def schema_places(t):
+    s = Schema("places", 860, 276, t["pl"])
+    s.boite(20, 84, 200, 76, t["pl_litellm"], t["pl_litellm_s"], "b fort")
+    for k, (nom, n, detail) in enumerate(t["pl_groupes"]):
+        y = 20 + k * 64
+        s.texte(300, y + 14, nom, "t")
+        for j in range(n):
+            s.brut(f'<rect x="{300 + j * 46}" y="{y + 24}" width="38" height="26" rx="6" class="place"/>')
+        s.texte(300 + 4 * 46 + 14, y + 42, detail, "st")
+        s.fleche([(220, 122), (294, y + 37)])
+    s.fleche([(120, 160), (120, 242), (296, 242)], classe="f refus")
+    s.texte(128, 236, t["pl_11"], "fe refus-t")
+    s.brut('<rect x="300" y="222" width="420" height="40" rx="9" class="b refus-b"/>')
+    s.texte(510, 247, t["pl_refus"], "t refus-t", "middle")
+    return s.rendre()
+
+
+def schema_memoire(t):
+    """Barre empilée en Go (échelle de 0 à 11 Go), repères de réservation et de limite, puis les 4 places du cache KV."""
+    s = Schema("memoire", 860, 290, t["mem"])
+    x0, px = 40, 70.0
+    def X(go): return x0 + go * px
+    segs = [(0, 2.497, "mem-0"), (2.497, 4.913, "mem-1"), (4.913, 5.261, "mem-2"), (5.261, 7.493, "mem-3")]
+    for (a, b, classe) in segs:      # 2 px d'écart entre segments
+        s.brut(f'<rect x="{X(a) + (1 if a else 0)}" y="44" width="{X(b) - X(a) - (1 if a else 0) - 1}" height="40" rx="4" class="{classe}"/>')
+    (n0, v0), (n1, v1), (n2, _), (n3, _) = t["mem_segs"]
+    for (a, b, _), (nom, val) in zip(segs[:2], ((n0, v0), (n1, v1))):
+        s.texte((X(a) + X(b)) / 2, 61, nom, "t blanc", "middle")
+        s.texte((X(a) + X(b)) / 2, 77, val, "st blanc", "middle")
+    s.texte((X(4.913) + X(5.261)) / 2, 34, n2, "st", "middle")
+    s.texte((X(5.261) + X(7.493)) / 2, 69, n3, "st", "middle")
+    for go, lib, y in ((9.664, t["mem_req"], 36), (10.737, t["mem_lim"], 22)):   # la ligne de 9 Gi part sous l'étiquette de la limite
+        s.brut(f'<path d="M{X(go)},{y + 6} L{X(go)},96" class="repere"/>')
+        s.texte(X(go) - 6, y, lib, "st", "end")
+    s.brut(f'<path d="M{x0},96 L{X(11)},96" class="axe"/>')
+    for go in range(0, 12, 2):
+        s.brut(f'<path d="M{X(go)},96 L{X(go)},101" class="axe"/>')
+        s.texte(X(go), 114, f"{go} {t['mem_unite']}" if go else "0", "st", "middle")
+    s.brut(f'<path d="M{x0},124 L{x0},130 L{X(5.261)},130 L{X(5.261)},124" class="axe"/>')
+    s.texte((x0 + X(5.261)) / 2, 146, t["mem_propre"], "t", "middle")
+    s.texte(X(7.493), 146, t["mem_total"], "st", "middle")
+    s.texte(x0, 182, t["mem_places"], "t")
+    largeur = (X(11) - x0 - 3 * 4) / 4
+    for k in range(4):
+        x = x0 + k * (largeur + 4)
+        s.brut(f'<rect x="{x}" y="194" width="{largeur}" height="46" rx="6" class="place"/>')
+        s.texte(x + largeur / 2, 213, f"{t['mem_place']} {k + 1}", "t", "middle")
+        s.texte(x + largeur / 2, 231, t["mem_place_s"], "st", "middle")
+    s.texte(x0, 270, t["mem_note"], "st")
+    return s.rendre()
+
+
+def schema_portes(t):
+    """Arbre de décision : par chemin, puis, pour le chat, par méthode et par chemin."""
+    s = Schema("portes", 860, 474, t["portes"])
+    def noeud(x, y, w, h, titre, sous, refus=False):
+        s.brut(f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="9" class="b{" refus-b" if refus else ""}"/>')
+        if sous:
+            s.texte(x + 12, y + 18, titre, "t refus-t" if refus else "t")
+            s.texte(x + 12, y + 34, sous, "st")
+        else:
+            s.texte(x + 12, y + h / 2 + 5, titre, "t refus-t" if refus else "t")
+    racine, sous = t["portes_racine"]
+    s.boite(20, 152, 150, 60, racine, sous, "b fort")
+    for k, ((ch, ch_s), (dest, dest_s), refus) in enumerate(t["portes_chemins"]):
+        y = 20 + k * 56
+        noeud(214, y, 196, 42, ch, ch_s)
+        noeud(690, y, 160, 42, dest, dest_s, refus)
+        s.fleche([(170, 182), (192, 182), (192, y + 21), (212, y + 21)])
+        s.fleche([(410, y + 21), (688, y + 21)])
+    ch, ch_s = t["portes_chat"]
+    noeud(214, 300, 196, 42, ch, ch_s)
+    s.fleche([(170, 182), (192, 182), (192, 321), (212, 321)])
+    for k, ((m, m_s), (dest, dest_s), refus) in enumerate(t["portes_methodes"]):
+        y = 186 + k * 48
+        noeud(456, y, 200, 40, m, m_s)
+        noeud(690, y, 160, 40, dest, dest_s, refus)
+        s.fleche([(410, 321), (432, 321), (432, y + 20), (454, y + 20)])
+        s.fleche([(656, y + 20), (688, y + 20)], classe="f refus" if refus else "f")
+    return s.rendre()
+
+
+def schema_ia(t):
+    s = Schema("ia", 860, 290, t["ia"])
+    ys = (52, 112, 172)
+    def colonne(x, noms, classe="b"):
+        for y, nom in zip(ys, noms):
+            s.boite(x, y, 118, 40, nom, None, classe)
+    s.texte(20, 26, t["ia_sans"], "t")
+    colonne(20, t["ia_apps"])
+    colonne(282, t["ia_modeles"])
+    for ya in ys:
+        for ym in ys:
+            s.brut(f'<path d="M138,{ya + 20} L280,{ym + 20}" class="f"/>')
+    s.brut('<path d="M430,20 L430,276" class="f fp"/>')
+    s.texte(452, 26, t["ia_avec"], "t")
+    colonne(452, t["ia_apps"])
+    s.brut('<rect x="608" y="52" width="104" height="160" rx="10" class="b fort"/>')
+    s.texte(660, 110, t["ia_gw"], "t", "middle")
+    for k, ligne in enumerate(t["ia_gw_s"]):
+        s.texte(660, 130 + k * 17, ligne, "st", "middle")
+    colonne(732, t["ia_modeles"])
+    for y in ys:
+        s.fleche([(570, y + 20), (606, y + 20)])
+        s.fleche([(712, y + 20), (730, y + 20)])
+    for k in range(2):
+        s.texte(20, 244 + k * 17, t["ia_note_sans"][k], "st")
+        s.texte(452, 244 + k * 17, t["ia_note_avec"][k], "st")
+    return s.rendre()
+
+
+def schema_rag(t):
+    s = Schema("rag", 860, 312, t["rag"])
+    s.texte(20, 22, t["rag_l1"], "entete")
+    s.boite(20, 36, 120, 48, t["rag_doc"])
+    s.boite(168, 36, 140, 48, t["rag_pass"], t["rag_pass_s"])
+    s.boite(336, 36, 170, 48, t["rag_emb"], t["rag_emb_s"])
+    s.boite(626, 36, 214, 48, t["rag_pg"], t["rag_pg_s"], "b fort")
+    s.fleche([(140, 60), (166, 60)])
+    s.fleche([(308, 60), (334, 60)])
+    s.fleche([(506, 60), (624, 60)], t["rag_vec"], (520, 53))
+    s.texte(20, 140, t["rag_l2"], "entete")
+    s.boite(20, 154, 120, 48, t["rag_q"])
+    s.boite(168, 154, 170, 48, t["rag_emb"], t["rag_emb_s"])
+    s.boite(366, 154, 140, 48, t["rag_cherche"], t["rag_cherche_s"])
+    s.boite(534, 154, 160, 48, t["rag_llm"], t["rag_llm_s"], "b fort")
+    s.boite(722, 154, 118, 48, t["rag_rep"])
+    s.fleche([(140, 178), (166, 178)])
+    s.fleche([(338, 178), (364, 178)])
+    s.fleche([(506, 178), (532, 178)])
+    s.fleche([(694, 178), (720, 178)])
+    s.fleche([(436, 154), (436, 116), (733, 116), (733, 86)], t["rag_proche"], (444, 110))
+    for k, ligne in enumerate(t["rag_ex"]):
+        s.texte(20, 232 + k * 16, ligne, "st")
+    s.brut('<rect x="20" y="258" width="820" height="34" rx="8" class="b refus-b"/>')
+    s.texte(430, 280, t["rag_ferme"], "st refus-t", "middle")
+    return s.rendre()
+
+
+def schema_entonnoir(t):
+    s = Schema("entonnoir", 860, 312, t["ent"])
+    larg = (820, 700, 580, 460, 360)
+    for i, (titre, detail, sortie) in enumerate(t["ent_etages"]):
+        y, a, b = 10 + i * 74, larg[i] / 2, larg[i + 1] / 2
+        s.brut(f'<polygon points="{430 - a},{y} {430 + a},{y} {430 + b},{y + 68} {430 - b},{y + 68}" class="b palier-{i}"/>')
+        s.texte(430, y + 21, titre, "t", "middle")
+        s.texte(430, y + 39, detail, "st", "middle")
+        s.texte(430, y + 57, sortie, "fe refus-t", "middle")
+    return s.rendre()
+
+
+def schema_supervision(t):
+    s = Schema("supervision", 860, 272, t["sup"])
+    for k, (nom, sous) in enumerate(t["sup_sources"]):
+        y = 30 + k * 72
+        s.boite(20, y, 200, 52, nom, sous)
+        s.fleche([(220, y + 26), (286, 112 + k * 18)])
+    s.brut('<rect x="288" y="86" width="190" height="84" rx="9" class="b fort"/>')
+    s.texte(383, 114, t["sup_prom"], "t", "middle")
+    for k, ligne in enumerate(t["sup_prom_s"]):
+        s.texte(383, 134 + k * 17, ligne, "st", "middle")
+    s.brut('<rect x="530" y="16" width="180" height="70" rx="9" class="b"/>')
+    s.texte(620, 40, t["sup_regles"], "t", "middle")
+    for k, ligne in enumerate(t["sup_regles_s"]):
+        s.texte(620, 58 + k * 16, ligne, "st", "middle")
+    s.boite(530, 152, 180, 56, t["sup_graf"], t["sup_graf_s"], "b fort")
+    s.boite(748, 152, 100, 56, t["sup_vis"], t["sup_vis_s"])
+    s.fleche([(478, 104), (528, 70)])
+    s.fleche([(478, 152), (528, 172)])
+    s.fleche([(710, 180), (746, 180)])
+    s.fleche([(798, 152), (798, 120), (480, 120)], pointille=True, classe="f refus")
+    s.texte(560, 113, t["sup_pas_route"], "fe refus-t")
+    s.fleche([(798, 208), (798, 236), (620, 236), (620, 210)], pointille=True, classe="f refus")
+    s.texte(632, 254, t["sup_ecrire"], "fe refus-t")
+    return s.rendre()
+
+
+def schema_cout(t):
+    s = Schema("cout", 860, 244, t["cout"])
+    x0, larg = 40, 760
+    s.texte(x0, 22, t["cout_h"], "t")
+    x = x0
+    for nom, val, eur, classe in t["cout_postes"]:
+        w = eur / 0.12 * larg
+        s.brut(f'<rect x="{x}" y="34" width="{w - 2}" height="34" rx="4" class="{classe}"/>')
+        s.texte(x + w / 2, 88, nom, "st", "middle")
+        s.texte(x + w / 2, 104, val, "t", "middle")
+        x += w
+    s.texte(x0, 148, t["cout_30"], "t")
+    s.brut(f'<rect x="{x0}" y="160" width="{larg}" height="32" rx="6" class="b"/>')
+    conso = 85 / 300 * larg      # le haut de la fourchette
+    s.brut(f'<rect x="{x0}" y="160" width="{conso}" height="32" rx="6" class="conso"/>')
+    s.texte(x0 + conso / 2, 181, t["cout_conso"], "t sur", "middle")
+    s.texte(x0 + conso + (larg - conso) / 2, 181, t["cout_reste"], "st", "middle")
+    for k, lib in enumerate(t["cout_axe"]):
+        xx = x0 + k * larg / 3
+        s.brut(f'<path d="M{xx},194 L{xx},199" class="axe"/>')
+        s.texte(xx, 214, lib, "st", "start" if k == 0 else "end" if k == 3 else "middle")
+    return s.rendre()
+
+
+def schema_charge(t):
+    """Petits multiples : une échelle par panneau, segments servis / refusés / coupés, valeurs écrites à droite."""
+    s = Schema("charge", 860, 300, t["ch"])
+    x = 40
+    for k, (nom, classe) in enumerate(zip(t["ch_leg"], ("ok", "att", "ko"))):
+        s.brut(f'<rect x="{x}" y="8" width="14" height="14" rx="3" class="{classe}"/>')
+        s.texte(x + 20, 20, nom, "st")
+        x += 34 + 6.4 * len(nom)
+    y = 50
+    for titre, maxi, lignes in t["ch_panneaux"]:
+        s.texte(40, y, titre, "t")
+        y += 20
+        for lib, valeurs, resume in lignes:
+            s.texte(40, y, lib, "st")
+            xx, echelle = 40, 420 / maxi
+            for v, classe in zip(valeurs, ("ok", "att", "ko")):
+                if v:
+                    s.brut(f'<rect x="{xx}" y="{y + 6}" width="{v * echelle - 2}" height="22" rx="4" class="{classe}"/>')
+                    xx += v * echelle
+            s.texte(40 + 420 + 10, y + 22, resume, "st")
+            y += 46
+        y += 16
+    s.texte(40, 292, t["ch_note"], "st")
+    return s.rendre()
+
+
 SCHEMAS = {"architecture": schema_architecture, "cluster": schema_cluster, "prefill": schema_prefill, "bande-passante": schema_bande,
-           "routeur": schema_routeur, "invite": schema_invite, "defense": schema_defense, "rolling": schema_rolling, "echelle": schema_echelle}
+           "routeur": schema_routeur, "invite": schema_invite, "defense": schema_defense, "rolling": schema_rolling, "echelle": schema_echelle,
+           "trajet": schema_trajet, "places": schema_places, "memoire": schema_memoire, "portes": schema_portes, "ia": schema_ia,
+           "rag": schema_rag, "entonnoir": schema_entonnoir, "supervision": schema_supervision, "cout": schema_cout, "charge": schema_charge}
 
 # Styles de la page
 CSS = """
 :root{color-scheme:light dark;--fond:#fbfaf7;--carte:#ffffff;--texte:#1d2228;--discret:#5b6570;--accent:#2563eb;--accent2:#7c3aed;--trait:#dfe3e8;--trait-fort:#9aa6b2;
---barre:#fbfaf7e8;--code:#f3f4f6;--sur-accent:#ffffff;--clair:#2563eb;--mesure:#059669;--piege:#d97706;--refus:#dc2626;--lueur:#7c3aed1f}
+--barre:#fbfaf7e8;--code:#f3f4f6;--sur-accent:#ffffff;--clair:#2563eb;--mesure:#059669;--piege:#d97706;--refus:#dc2626;--lueur:#7c3aed1f;
+--s-ok:#059669;--s-att:#d97706;--s-ko:#9f1239}
 @media (prefers-color-scheme:dark){:root{--fond:#121519;--carte:#1b2026;--texte:#e7e9ec;--discret:#a2abb5;--accent:#6ea8ff;--accent2:#b394ff;--trait:#2b323a;--trait-fort:#55606c;
---barre:#121519e8;--code:#1b2026;--sur-accent:#0b1220;--clair:#6ea8ff;--mesure:#34d399;--piege:#fbbf24;--refus:#f87171;--lueur:#7c3aed38}}
+--barre:#121519e8;--code:#1b2026;--sur-accent:#0b1220;--clair:#6ea8ff;--mesure:#34d399;--piege:#fbbf24;--refus:#f87171;--lueur:#7c3aed38;
+--s-ok:#10b981;--s-att:#d97706;--s-ko:#e11d48}}
 *{box-sizing:border-box}
 body{margin:0;background:radial-gradient(1100px 520px at 50% -160px,var(--lueur),transparent 72%) no-repeat,var(--fond);color:var(--texte);font:18px/1.7 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;-webkit-font-smoothing:antialiased}
 a{color:var(--accent);text-underline-offset:2px}
@@ -600,6 +1006,21 @@ svg .couche-3{stroke:#d97706} svg .couche-4{stroke:#db2777}
 svg .etat{stroke:none} svg .demarre{fill:#94a3b855} svg .sert{fill:#059669} svg .arret{fill:#d97706}
 svg .entete{fill:var(--discret);font-size:11px;font-weight:800;letter-spacing:.06em}
 svg .ech{stroke-width:2.2} svg .ech-0{stroke:#059669} svg .ech-1{stroke:#2563eb} svg .ech-2{stroke:#7c3aed} svg .ech-3{stroke:#d97706} svg .ech-4{stroke:#dc2626}
+/* schémas ajoutés : pastilles d'étape, places de calcul, mémoire, graphiques (palettes validées en clair et en sombre) */
+svg .pastille{fill:var(--accent)} svg .t.sur,svg .st.sur{fill:var(--sur-accent)} svg .st.blanc{fill:#fff}
+svg .place{fill:#7c3aed24;stroke:#7c3aed;stroke-width:1.2}
+svg .mem-0{fill:#2563eb} svg .mem-1{fill:#059669} svg .mem-2{fill:#d97706} svg .mem-3{fill:var(--code);stroke:var(--trait-fort);stroke-dasharray:4 3}
+svg .repere{stroke:var(--texte);stroke-width:1.2;stroke-dasharray:3 3;fill:none} svg .axe{stroke:var(--trait-fort);stroke-width:1;fill:none}
+svg .b.refus-b{stroke:var(--refus)} svg polygon.b{stroke-width:1.8}
+svg .ok{fill:var(--s-ok)} svg .att{fill:var(--s-att)} svg .ko{fill:var(--s-ko)}
+svg .c-sys{fill:#7c3aed} svg .c-inf{fill:#059669} svg .c-lb{fill:#2563eb} svg .conso{fill:var(--accent)}
+/* « Le détail » : ce qu'un lecteur pressé peut sauter, replié sous le texte qui le résume */
+details.plus{margin:1rem 0;border:1px solid var(--trait);border-left:4px solid var(--trait-fort);border-radius:10px;background:var(--carte);padding:0 1rem}
+details.plus>summary{cursor:pointer;font-weight:650;font-size:.93rem;color:var(--discret);padding:.6rem 0}
+details.plus>summary:hover{color:var(--texte)}
+details.plus[open]>summary{color:var(--texte);border-bottom:1px solid var(--trait);margin-bottom:.4rem}
+details.plus>:last-child{margin-bottom:.9rem}
+details.plus p,details.plus li{font-size:.97rem}
 @media (max-width:640px){body{font-size:17px}.hero{padding-top:2rem}h2{font-size:1.4rem}}
 /* sur téléphone, un tableau de 3 colonnes ou plus devient une pile de fiches : chaque ligne est une carte, chaque valeur porte le nom de sa colonne */
 @media (max-width:640px){

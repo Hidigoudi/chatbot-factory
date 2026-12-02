@@ -18,9 +18,9 @@ de dépense.
 | nœuds d'inférence (a4-ram16) | 0,0255 €/h | 2 (le maximum du pool) | 0,0510 |
 | load balancer et adresses | ≈ 0,025 €/h | 1 | 0,0250 |
 | volumes | ≈ 0,003 €/h | 0 (voir §5) | 0 |
-| Total | | | 0,116 €/h (c'est aussi le plafond) |
+| Total | | | ≈ 0,12 €/h (c'est aussi le plafond) |
 
-Du 02/12 au 31/12 (29 jours, 696 h) : ≈ 81 € au plus, pour 300 € de crédit. Depuis le passage à deux copies du modèle, le
+Du 02/12 au 31/12 (29 jours, 696 h) : ≈ 80 à 85 € au plus (le load balancer est facturé en CHF, converti ici à peu près), pour 300 € de crédit. Depuis le passage à deux copies du modèle, le
 lab tourne en permanence à ce plafond : il ne peut pas coûter plus.
 
 | Garantie | Mécanisme | Preuve | Limite |
