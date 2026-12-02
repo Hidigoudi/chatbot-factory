@@ -1,0 +1,87 @@
+# Un quota par namespace. Les NetworkPolicy et les pools isolent déjà, mais rien n'empêchait une brique de réserver toute la
+# mémoire du cluster (erreur de config, scale de trop).
+# 0 load balancer et 0 volume : ils se paient à l'heure, une erreur ne peut plus en créer ici (le seul LB est dans edge).
+# Mesuré : llm réserve ≈ 3,4 vCPU et 8 Gio hors modèle principal, chaque copie du 4B 3 vCPU et 9 Gio.
+# Les plafonds laissent passer 3 copies du 4B plus le pod en surplus d'une mise à jour progressive.
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: quota-brique
+  namespace: llm
+spec:
+  hard:
+    requests.cpu: "16"
+    requests.memory: 40Gi
+    limits.memory: 56Gi
+    pods: "30"
+    services.loadbalancers: "0"
+    services.nodeports: "0"
+    persistentvolumeclaims: "0"
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: quota-brique
+  namespace: monitoring
+spec:
+  hard:
+    requests.cpu: "1"
+    requests.memory: 2Gi
+    limits.memory: 4Gi
+    pods: "10"
+    services.loadbalancers: "0"
+    services.nodeports: "0"
+    persistentvolumeclaims: "0"
+---
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: quota-brique
+  namespace: site
+spec:
+  hard:
+    requests.cpu: 500m
+    requests.memory: 512Mi
+    limits.memory: 1Gi
+    pods: "6"
+    services.loadbalancers: "0"
+    services.nodeports: "0"
+    persistentvolumeclaims: "0"
+---
+# Valeurs par défaut pour un conteneur qui n'en déclare pas (tous en déclarent aujourd'hui), et un plafond par conteneur
+# sous la taille d'un nœud.
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: bornes-conteneur
+  namespace: llm
+spec:
+  limits:
+    - type: Container
+      defaultRequest: { cpu: 50m, memory: 64Mi }
+      default: { memory: 256Mi }
+      max: { memory: 12Gi }
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: bornes-conteneur
+  namespace: monitoring
+spec:
+  limits:
+    - type: Container
+      defaultRequest: { cpu: 50m, memory: 64Mi }
+      default: { memory: 256Mi }
+      max: { memory: 2Gi }
+---
+apiVersion: v1
+kind: LimitRange
+metadata:
+  name: bornes-conteneur
+  namespace: site
+spec:
+  limits:
+    - type: Container
+      defaultRequest: { cpu: 20m, memory: 32Mi }
+      default: { memory: 128Mi }
+      max: { memory: 256Mi }
