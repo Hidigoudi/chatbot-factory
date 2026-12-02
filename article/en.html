@@ -660,6 +660,29 @@ containers:
   <h2><span class="num">17</span>Seventeen traps I actually hit</h2>
   <p class="retenir">Seventeen surprises, each from a test, a measurement, a review or an incident, none from reading documentation. If I kept only one habit from this project, it would be that one: test end to end, like a visitor.</p>
   <p>This is the part I learned the most from:</p>
+  <div class="tableau"><table>
+    <thead><tr><th>The trap</th><th>What happened</th><th>What I took from it</th></tr></thead>
+    <tbody>
+      <tr><td><strong>The cluster's DNS</strong></td><td>Its label is <code>k8s-app=coredns</code>, not <code>kube-dns</code>: a network rule written from memory would have cut name resolution.</td><td>Read labels on the cluster, never from memory.</td></tr>
+      <tr><td><strong>"No reasoning"</strong></td><td>Set on the server, a client turned it back on with a simple parameter.</td><td>A server setting only counts if the client can't override it.</td></tr>
+      <tr><td><strong>Visitors' addresses</strong></td><td>The load balancer hides them: the gateway sees 172.21.x for everyone.</td><td>No "per visitor" limit without the original address.</td></tr>
+      <tr><td><strong>Sign-up closed again</strong></td><td>Open WebUI closed it on its own; the command printed "open".</td><td>Check the effect from the Internet; a reconciler fixes drift every 30 s.</td></tr>
+      <tr><td><strong>2,791 tokens</strong></td><td>Invisible built-in tools inflated a one-line question: more than a minute of waiting.</td><td>Look at the request actually sent to the model.</td></tr>
+      <tr><td><strong>No model visible</strong></td><td>Open WebUI's model access control was on.</td><td>Test with an ordinary account, not just the administrator.</td></tr>
+      <tr><td><strong>"Nancy, capital of France"</strong></td><td>The small model gets simple facts wrong.</td><td>Routing by complexity isn't routing by risk.</td></tr>
+      <tr><td><strong>Caps that aren't</strong></td><td><code>--n-predict</code> is only a default, and a client's <code>n_predict</code> wins over <code>max_tokens</code>.</td><td>Cap in the chat (allowlist) and drop those parameters in LiteLLM (<a href="#abuse">ch. 13</a>).</td></tr>
+      <tr><td><strong>Cut at ~50 seconds</strong></td><td>The load balancer cuts a silent connection, a queued question included.</td><td>Stream, and no bottomless queue (<a href="#scale">ch. 18</a>).</td></tr>
+      <tr><td><strong>Every <code>*.sslip.io</code></strong></td><td>To a browser it's "the same site": the default CORS left the door open.</td><td>Allow one exact origin, and only one.</td></tr>
+      <tr><td><strong>0.12 tokens/s, no error</strong></td><td>Memory too tight: the model file fell out of the cache, 8 seconds per token.</td><td>Size from measurements and watch the speed (back to 33.8 tokens/s).</td></tr>
+      <tr><td><strong>One option too many</strong></td><td>A non-existent option, rolled out on both models: about five minutes down, my fault.</td><td>One model at a time, every option checked in the deployed version's help.</td></tr>
+      <tr><td><strong>A silent rejection</strong></td><td>Envoy refused the new configuration and kept the old one; Kubernetes called it "accepted".</td><td>Read the proxies' log after every change (<a href="#abuse">ch. 13</a>).</td></tr>
+      <tr><td><strong>A probe creating accounts</strong></td><td>1,179 accounts in four hours: the probe passed for a visitor.</td><td>A probe must create nothing; it restarts when its configuration changes.</td></tr>
+      <tr><td><strong>An evicted pod</strong></td><td>LiteLLM reserved 768 MiB and used about 1 GiB: the kubelet evicted it.</td><td>Reserve from measurements (1,280 MiB for LiteLLM, 1 GiB for the chat).</td></tr>
+      <tr><td><strong>26 seconds lost</strong></td><td>At startup, LiteLLM fetched its price table from GitHub, blocked by the network rule.</td><td>A blocked exit can slow things down silently: local table.</td></tr>
+      <tr><td><strong>SIGTERM ignored</strong></td><td>Three Python scripts as PID 1: every stop waited out the grace period, then "Error".</td><td>One line: a SIGTERM handler.</td></tr>
+    </tbody>
+  </table></div>
+  <details class="plus"><summary>The details: all seventeen stories in full</summary>
   <ol class="lecons">
     <li><strong>The cluster's DNS doesn't carry the usual label.</strong> It's <code>k8s-app=coredns</code>, not <code>kube-dns</code>. A network rule written from memory would have cut name resolution for the whole platform.</li>
     <li><strong>"No reasoning" on the server guaranteed nothing.</strong> A client could turn it back on with a simple parameter.</li>
@@ -679,6 +702,7 @@ containers:
     <li><strong>26 seconds lost at every start, without an error.</strong> At startup, LiteLLM fetched its model price table from GitHub. My network rule forbids it the Internet, rightly, and it waited for its timeout before reading its local table, at every update. A setting (<code>LITELLM_LOCAL_MODEL_COST_MAP</code>) sends it straight to the local table. A blocked exit doesn't always break things: sometimes it slows them down, silently.</li>
     <li><strong>Pods that ignored the stop order.</strong> Three small Python scripts (LiteLLM's key sidecar, the chat's reconciler, the guest service) ran as the first process of their container, "PID 1". On Linux, that process ignores the signals it doesn't handle, SIGTERM included, Kubernetes' stop order: every stop waited out the grace period (90 seconds for LiteLLM), then ended killed, in an "Error" state. One line fixes it: a SIGTERM handler.</li>
   </ol>
+  </details>
   <p class="suite">These traps are those of a small service. At larger scale others appear, and company practices answer them.</p>
 </section>
 
@@ -848,6 +872,28 @@ spec:
 <section id="limits">
   <h2><span class="num">20</span>The limits, honestly</h2>
   <p class="retenir">Here is what the lab doesn't do, or does badly: small models, a disposable database whose repair has never been put to the test, no edge network and no per-visitor limit, several components with a single instance, and no measure of answer quality.</p>
+  <div class="tableau"><table>
+    <thead><tr><th>The limit</th><th>What it means</th><th>What production would need</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Small models, small capacity</strong></td><td>Past about ten people at once: "busy"; a long conversation runs into 4,096 tokens.</td><td>GPUs, or more machines (<a href="#scale">ch. 18</a>).</td></tr>
+      <tr><td><strong>A disposable, untested database</strong></td><td>Re-creating the PostgreSQL pod loses guest accounts; the rest is designed to come back, never proven in production.</td><td>A volume, backups, a replica.</td></tr>
+      <tr><td><strong>No per-visitor limit</strong></td><td>The per-account limit is bypassed with another session; local limits apply per instance.</td><td>The original address (PROXY protocol) and global counters.</td></tr>
+      <tr><td><strong>No edge network</strong></td><td>A network flood would make the service unreachable.</td><td>CDN, WAF and anti-DDoS upstream (<a href="#entry">ch. 7</a>).</td></tr>
+      <tr><td><strong>Single-instance components</strong></td><td>PostgreSQL, both Redis, Prometheus, Grafana, the 0.6B, the embeddings: down for the length of a restart.</td><td>Duplicate them, or accept the interruption knowingly.</td></tr>
+      <tr><td><strong>A soft spread</strong></td><td>"One instance per node" is a preference, met today.</td><td>A strict rule, and room to keep it.</td></tr>
+      <tr><td><strong>No pod autoscaling, no affinity</strong></td><td>A conversation can switch copies and have its history read again.</td><td>Autoscaling on an engine signal, prefix-aware routing (<a href="#cost">ch. 16</a>, <a href="#scale">18</a>).</td></tr>
+      <tr><td><strong>A fragile status page</strong></td><td>It shares the chat's front door, and its three components run on a single node.</td><td>External monitoring, outside the cluster (<a href="#monitoring">ch. 14</a>).</td></tr>
+      <tr><td><strong>No encryption between services</strong></td><td>Traffic inside the cluster travels in clear text.</td><td>WireGuard (Cilium can do it) or mTLS.</td></tr>
+      <tr><td><strong>Hugging Face at every start</strong></td><td>The file is downloaded again at every start: without Hugging Face, a stopped copy doesn't restart.</td><td>An internal model cache or registry.</td></tr>
+      <tr><td><strong>Wide Internet exits</strong></td><td>Model pods keep a 443 exit to any public address; DNS is open everywhere.</td><td>Egress rules by domain name.</td></tr>
+      <tr><td><strong>No quality evaluation</strong></td><td>Functional tests only: I don't measure wrong answers, even the small model's.</td><td>A reference question set, non-regression tests.</td></tr>
+      <tr><td><strong>No moderation</strong></td><td>A small model can say silly things, or worse; the banner says so.</td><td>A content filter on input and output.</td></tr>
+      <tr><td><strong>Alerts sent to no one</strong></td><td>They show on the status page without being sent.</td><td>Alert routing to an on-call person.</td></tr>
+      <tr><td><strong>A less locked-down entrance</strong></td><td>The Envoy proxies live in <code>envoy-gateway-system</code>, at the "baseline" level, with no network rules.</td><td>The same lockdown as the rest.</td></tr>
+      <tr><td><strong>One zone, one month</strong></td><td>A single shared control plane, a single zone.</td><td>Several zones.</td></tr>
+    </tbody>
+  </table></div>
+  <details class="plus"><summary>The details: each limit explained</summary>
   <ul>
     <li>The models are small and slow. That's the premise of the lab, not a hidden flaw. Capacity is small too: past about ten people at once, the chat answers "busy", and a long conversation eventually runs into its 4,096 tokens (<a href="#scale">ch. 18</a>).</li>
     <li>The database is disposable, and its repair has never been put to the test. PostgreSQL lives in a temporary folder of the cluster, so it survives application updates but not the re-creation of its own pod (a node drain, maintenance by the host, a failure). Tables, the administrator and LiteLLM's keys are designed to come back on their own, and visitors' conversations aren't in it; guest accounts would be lost, and each visitor would simply get a new session. I have never caused that loss in production. The database has no backup and no disruption budget: with a single instance, a PodDisruptionBudget would block any drain of its node.</li>
@@ -866,5 +912,6 @@ spec:
     <li>An entrance less locked down than the rest: the Envoy proxies, which receive all the traffic, live in <code>envoy-gateway-system</code>, at the "baseline" level and with no network rules.</li>
     <li>A single zone, a single shared control plane, and a one-month lifespan.</li>
   </ul>
+  </details>
   <p>If this article taught you something, the best feedback is to <a href="/">try the chat</a>, watch the <a href="/status/">monitoring</a> react, and, if you like, <a href="https://ko-fi.com/hidigoudi" target="_blank" rel="noopener noreferrer">support the project</a>. Thanks for reading this far.</p>
 </section>

@@ -659,6 +659,29 @@ containers:
   <h2><span class="num">17</span>Dix-sept pièges rencontrés en vrai</h2>
   <p class="retenir">Dix-sept surprises, toutes sorties d'un test, d'une mesure, d'une relecture ou d'un incident, aucune de la lecture d'une documentation. Si je ne devais garder qu'une habitude de ce projet, ce serait celle-là : essayer de bout en bout, comme un visiteur.</p>
   <p>Ce sont elles qui m'ont le plus appris, y compris celles qui sont de ma faute.</p>
+  <div class="tableau"><table>
+    <thead><tr><th>Le piège</th><th>Ce qui s'est passé</th><th>Ce que j'en retiens</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Le DNS du cluster</strong></td><td>Son étiquette est <code>k8s-app=coredns</code>, pas <code>kube-dns</code> : une règle réseau écrite de mémoire aurait coupé la résolution de noms.</td><td>Lire les étiquettes sur le cluster, jamais de mémoire.</td></tr>
+      <tr><td><strong>« Pas de réflexion »</strong></td><td>Réglé côté serveur, un client la réactivait par un simple paramètre.</td><td>Un réglage serveur ne vaut que si le client ne peut pas le contredire.</td></tr>
+      <tr><td><strong>L'adresse des visiteurs</strong></td><td>Le load balancer la masque : la passerelle voit 172.21.x pour tout le monde.</td><td>Pas de limite « par visiteur » sans l'adresse d'origine.</td></tr>
+      <tr><td><strong>L'inscription refermée</strong></td><td>Open WebUI la refermait seul ; la commande affichait « ouvert ».</td><td>Vérifier l'effet vu d'Internet ; un réconciliateur corrige toutes les 30 s.</td></tr>
+      <tr><td><strong>2 791 jetons</strong></td><td>Des outils intégrés invisibles gonflaient une question d'une ligne : plus d'une minute d'attente.</td><td>Regarder la requête réellement envoyée au modèle.</td></tr>
+      <tr><td><strong>Aucun modèle visible</strong></td><td>Le contrôle d'accès aux modèles d'Open WebUI était actif.</td><td>Tester avec un compte ordinaire, pas seulement l'administrateur.</td></tr>
+      <tr><td><strong>« Nancy, capitale de la France »</strong></td><td>Le petit modèle se trompe sur des faits simples.</td><td>Router par complexité n'est pas router par risque.</td></tr>
+      <tr><td><strong>Des plafonds qui n'en sont pas</strong></td><td><code>--n-predict</code> n'est qu'une valeur par défaut, et le <code>n_predict</code> d'un client l'emporte sur <code>max_tokens</code>.</td><td>Plafonner dans le chat (liste blanche) et écarter ces paramètres dans LiteLLM (<a href="#abus">chap. 13</a>).</td></tr>
+      <tr><td><strong>Coupé à ~50 secondes</strong></td><td>Le load balancer coupe une connexion muette, y compris une question restée en file.</td><td>Diffuser en continu, et pas de file sans fond (<a href="#echelle">chap. 18</a>).</td></tr>
+      <tr><td><strong>Tous les <code>*.sslip.io</code></strong></td><td>Pour un navigateur, c'est « le même site » : le CORS par défaut ouvrait la porte.</td><td>Autoriser une origine exacte, et une seule.</td></tr>
+      <tr><td><strong>0,12 jeton/s, sans erreur</strong></td><td>Mémoire trop juste : le fichier du modèle sortait du cache, 8 secondes par jeton.</td><td>Dimensionner sur la mesure et surveiller la vitesse (33,8 jetons/s rétablis).</td></tr>
+      <tr><td><strong>Une option de trop</strong></td><td>Une option inexistante, déployée sur les deux modèles : environ cinq minutes de panne, de ma faute.</td><td>Un modèle à la fois, chaque option vérifiée dans l'aide de la version déployée.</td></tr>
+      <tr><td><strong>Un rejet silencieux</strong></td><td>Envoy refusait la nouvelle configuration et servait l'ancienne ; Kubernetes la disait « acceptée ».</td><td>Lire le journal des proxys après chaque changement (<a href="#abus">chap. 13</a>).</td></tr>
+      <tr><td><strong>Une sonde qui crée des comptes</strong></td><td>1 179 comptes en quatre heures : la sonde passait pour un visiteur.</td><td>Une sonde ne doit rien créer ; elle se redémarre quand sa configuration change.</td></tr>
+      <tr><td><strong>Un pod évincé</strong></td><td>LiteLLM réservait 768 Mio et en consommait environ 1 Gio : le kubelet l'a évincé.</td><td>Réserver selon la mesure (1 280 Mio pour LiteLLM, 1 Gio pour le chat).</td></tr>
+      <tr><td><strong>26 secondes perdues</strong></td><td>Au démarrage, LiteLLM cherchait sa table de prix sur GitHub, bloqué par la règle réseau.</td><td>Une sortie bloquée peut ralentir en silence : table locale.</td></tr>
+      <tr><td><strong>SIGTERM ignoré</strong></td><td>Trois scripts Python en PID 1 : chaque arrêt attendait tout le délai de grâce, puis « Error ».</td><td>Une ligne : un gestionnaire de SIGTERM.</td></tr>
+    </tbody>
+  </table></div>
+  <details class="plus"><summary>Le détail : les dix-sept histoires en entier</summary>
   <ol class="lecons">
     <li><strong>Le DNS du cluster ne porte pas l'étiquette habituelle.</strong> C'est <code>k8s-app=coredns</code>, et non <code>kube-dns</code>. Une règle réseau écrite de mémoire aurait coupé la résolution de noms de toute la plateforme.</li>
     <li><strong>« Pas de réflexion » côté serveur ne garantissait rien.</strong> Un client pouvait la réactiver par un simple paramètre.</li>
@@ -678,6 +701,7 @@ containers:
     <li><strong>26 secondes perdues à chaque démarrage, sans une erreur.</strong> Au démarrage, LiteLLM cherchait sa table de prix des modèles sur GitHub. Ma règle réseau lui interdit Internet, à juste titre, et il attendait la fin de son délai avant de lire sa table locale, à chaque mise à jour. Un réglage (<code>LITELLM_LOCAL_MODEL_COST_MAP</code>) l'envoie directement à la table locale. Une sortie bloquée ne casse pas toujours : parfois, elle ralentit en silence.</li>
     <li><strong>Des pods qui ignoraient l'ordre d'arrêt.</strong> Trois petits scripts Python (le compagnon des clés de LiteLLM, le réconciliateur du chat, le service invité) tournaient comme premier processus de leur conteneur, le « PID 1 ». Sous Linux, ce processus ignore les signaux qu'il ne gère pas, dont SIGTERM, l'ordre d'arrêt de Kubernetes : chaque arrêt attendait la fin du délai de grâce (90 secondes pour LiteLLM), puis finissait tué, en état « Error ». Une ligne suffit : un gestionnaire de SIGTERM.</li>
   </ol>
+  </details>
   <p class="suite">Ces pièges sont ceux d'un petit service. À plus grande échelle, d'autres apparaissent, et les pratiques d'entreprise y répondent.</p>
 </section>
 
@@ -846,6 +870,28 @@ spec:
 <section id="limites">
   <h2><span class="num">20</span>Les limites, honnêtement</h2>
   <p class="retenir">Le lab a des trous, et les voici : des modèles petits, une base jetable et jamais éprouvée, ni bordure ni limite par visiteur, plusieurs briques en un seul exemplaire, et aucune évaluation de la qualité des réponses.</p>
+  <div class="tableau"><table>
+    <thead><tr><th>La limite</th><th>Ce que ça veut dire</th><th>Ce qu'il faudrait en production</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Petits modèles, petite capacité</strong></td><td>Au-delà d'une dizaine de personnes à la fois : « occupé » ; une longue conversation bute sur 4 096 jetons.</td><td>Des GPU, ou plus de machines (<a href="#echelle">chap. 18</a>).</td></tr>
+      <tr><td><strong>Une base jetable, jamais éprouvée</strong></td><td>Recréer le pod PostgreSQL perd les comptes invités ; le reste est conçu pour se recréer, sans l'avoir jamais prouvé en production.</td><td>Un volume, des sauvegardes, une réplique.</td></tr>
+      <tr><td><strong>Pas de limite par visiteur</strong></td><td>La limite par compte se contourne avec une autre session ; les limites locales valent par instance.</td><td>L'adresse d'origine (PROXY protocol) et des compteurs globaux.</td></tr>
+      <tr><td><strong>Pas de bordure</strong></td><td>Une saturation du réseau rendrait le service injoignable.</td><td>CDN, WAF et anti-DDoS en amont (<a href="#entree">chap. 7</a>).</td></tr>
+      <tr><td><strong>Des briques en un seul exemplaire</strong></td><td>PostgreSQL, les deux Redis, Prometheus, Grafana, le 0,6B, les embeddings : coupure le temps d'un redémarrage.</td><td>Les doubler, ou accepter la coupure en connaissance de cause.</td></tr>
+      <tr><td><strong>Une répartition souple</strong></td><td>« Une instance par nœud » est une préférence, respectée aujourd'hui.</td><td>Une règle stricte, et de la place pour la tenir.</td></tr>
+      <tr><td><strong>Ni autoscaling de pods, ni affinité</strong></td><td>Une conversation peut changer de copie et faire relire son historique.</td><td>Un autoscaling sur un signal du moteur, un routage par préfixe (<a href="#cout">chap. 16</a>, <a href="#echelle">18</a>).</td></tr>
+      <tr><td><strong>Une page de statut fragile</strong></td><td>Elle partage l'entrée du chat, et ses trois composants tournent sur un seul nœud.</td><td>Une supervision externe, hors du cluster (<a href="#supervision">chap. 14</a>).</td></tr>
+      <tr><td><strong>Pas de chiffrement entre services</strong></td><td>Le trafic interne au cluster circule en clair.</td><td>WireGuard (Cilium le sait) ou du mTLS.</td></tr>
+      <tr><td><strong>Hugging Face à chaque démarrage</strong></td><td>Le fichier est retéléchargé à chaque démarrage : sans Hugging Face, une copie arrêtée ne redémarre pas.</td><td>Un cache ou un registre interne des modèles.</td></tr>
+      <tr><td><strong>Des sorties Internet larges</strong></td><td>Les pods des modèles gardent une sortie 443 vers toute adresse publique ; le DNS reste ouvert partout.</td><td>Des règles de sortie par nom de domaine.</td></tr>
+      <tr><td><strong>Aucune évaluation de qualité</strong></td><td>Des tests fonctionnels seulement : je ne mesure pas les réponses fausses, même celles du petit modèle.</td><td>Un jeu de questions de référence, des tests de non-régression.</td></tr>
+      <tr><td><strong>Pas de modération</strong></td><td>Un petit modèle peut dire des bêtises, ou pire ; le bandeau le rappelle.</td><td>Un filtre de contenu en entrée et en sortie.</td></tr>
+      <tr><td><strong>Des alertes envoyées à personne</strong></td><td>Elles s'affichent sur la page de statut, sans être envoyées.</td><td>Un routage des alertes vers une astreinte.</td></tr>
+      <tr><td><strong>Une entrée moins verrouillée</strong></td><td>Les proxys Envoy vivent dans <code>envoy-gateway-system</code>, au niveau « baseline », sans règle réseau.</td><td>Le même verrouillage que le reste.</td></tr>
+      <tr><td><strong>Une zone, un mois</strong></td><td>Un seul plan de contrôle partagé, une seule zone.</td><td>Plusieurs zones.</td></tr>
+    </tbody>
+  </table></div>
+  <details class="plus"><summary>Le détail : chaque limite expliquée</summary>
   <ul>
     <li><strong>Les modèles sont petits et lents.</strong> C'est le sujet, pas un défaut caché. Et la capacité est petite elle aussi : au-delà d'une dizaine de personnes à la fois, le chat répond « occupé », et une longue conversation finit par buter sur ses 4 096 jetons (<a href="#echelle">chap. 18</a>).</li>
     <li><strong>La base est jetable, et sa réparation n'a jamais été éprouvée.</strong> PostgreSQL vit dans un dossier temporaire du cluster : il survit aux mises à jour des applications, pas à la recréation de son propre pod (vidange d'un nœud, maintenance de l'hébergeur, panne). Les tables, l'administrateur et les clés de LiteLLM sont conçus pour se recréer seuls, et les conversations des visiteurs n'y sont pas ; les comptes invités, eux, seraient perdus, et chaque visiteur recevrait une nouvelle session. Je n'ai jamais provoqué cette perte en production. La base n'a ni sauvegarde, ni budget de perturbation : en un seul exemplaire, un PodDisruptionBudget bloquerait toute vidange de son nœud.</li>
@@ -864,5 +910,6 @@ spec:
     <li><strong>Une entrée moins verrouillée que le reste</strong> : les proxys Envoy, qui reçoivent tout le trafic, vivent dans <code>envoy-gateway-system</code>, au niveau « baseline » et sans règle réseau.</li>
     <li><strong>Une seule zone, un seul plan de contrôle partagé</strong>, et une durée de vie d'un mois.</li>
   </ul>
+  </details>
   <p>Si cet article vous a appris quelque chose, le meilleur retour est d'<a href="/">essayer le chat</a>, de regarder la <a href="/status/">supervision</a> réagir, et, si vous le souhaitez, de <a href="https://ko-fi.com/hidigoudi" target="_blank" rel="noopener noreferrer">soutenir le projet</a>. Merci de m'avoir lu jusqu'ici.</p>
 </section>
