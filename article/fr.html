@@ -4,7 +4,8 @@
   <p class="chapo">Derrière ChatGPT, Claude ou Gemini, il y a un modèle, et autour de lui toute une usine : des clés et des quotas, un routeur qui décide quel modèle répond, des garde-fous, une supervision, des mises à jour qui ne coupent rien, des dépendances qu'il faut surveiller. J'ai remonté ces rouages avec quatre petites machines, deux petits modèles ouverts et environ 12 centimes de l'heure. Chaque choix est argumenté, chaque chiffre est mesuré ou sourcé, chaque limite est dite. Et tout tourne en ce moment même.</p>
   <div class="actions">
     <a class="bouton principal" href="/">💬 Essayer le chat</a>
-    <a class="bouton" href="/status/">📊 Voir l'état du service en direct</a>
+    <a class="bouton" href="/status/">📊 L'état du service en direct</a>
+    <a class="bouton" href="https://github.com/Hidigoudi/chatbot-factory" target="_blank" rel="noopener noreferrer">💻 Le code sur GitHub</a>
   </div>
   <ul class="chiffres">
     <li><strong>≈ 15</strong><span>jetons/s sur CPU (Qwen3-4B)</span></li>
@@ -569,6 +570,7 @@ containers:
 <section id="reproduire">
   <h2><span class="num">19</span>Reproduire chez vous</h2>
   <p class="retenir">Six étapes pour tout déployer, six commandes pour tout prouver, et la version exacte de chaque brique.</p>
+  <p>Tout le code est public, sous licence MIT : <a href="https://github.com/Hidigoudi/chatbot-factory" target="_blank" rel="noopener noreferrer">github.com/Hidigoudi/chatbot-factory</a>. Aucun secret n'y figure : les clés et mots de passe sont générés au déploiement.</p>
   <p>Tout est piloté par de petits scripts, dans l'ordre des chapitres. Chaque étape a sa commande de déploiement et sa commande de preuve.</p>
 <pre><code># 1. Le cluster et ses pools (OpenTofu, état chiffré)
 bash scripts/k0.sh deployer

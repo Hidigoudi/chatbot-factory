@@ -415,6 +415,22 @@ nav.liens ul a.soutenir{background:#db2777} nav.liens ul a.auteur{background:#47
 @media (max-width:640px){nav.liens .barre{padding:.45rem .7rem;gap:.5rem;align-items:flex-start}
   nav.liens ul{justify-content:flex-start;gap:.3rem} nav.liens ul a{font-size:.8rem;padding:.16rem .6rem}
   nav.liens .ico{display:none} .langues a{min-width:2.2rem;padding:.12rem .45rem}}
+/* boutons de l'en-tête en grille dès que les trois ne tiennent plus sur une ligne : le principal en entier, les deux autres côte à côte */
+@media (max-width:820px){.hero .actions{display:grid;grid-template-columns:1fr 1fr;gap:.5rem}
+  .hero .actions .bouton{text-align:center;padding:.62rem .4rem;font-size:.96rem} .hero .actions .bouton.principal{grid-column:1/-1}}
+/* en-tête sur téléphone : une seule rangée de liens (libellés courts, défilement au doigt s'il manque de place), boutons en grille */
+.court{display:none}
+@media (max-width:640px){
+  .long{display:none} .court{display:inline}
+  nav.liens .barre{align-items:center;padding:.4rem .6rem;gap:.45rem}
+  nav.liens ul{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;gap:.3rem;padding-right:1.2rem;
+    -webkit-mask-image:linear-gradient(90deg,#000 86%,transparent);mask-image:linear-gradient(90deg,#000 86%,transparent)}
+  nav.liens ul::-webkit-scrollbar{display:none}
+  nav.liens ul a{font-size:.8rem;padding:.2rem .62rem}
+  .hero .pile{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-right:1.2rem;
+    -webkit-mask-image:linear-gradient(90deg,#000 86%,transparent);mask-image:linear-gradient(90deg,#000 86%,transparent)}
+  .hero .pile::-webkit-scrollbar{display:none} .hero .pile li{flex:none}
+}
 main{max-width:50rem;margin:0 auto;padding:0 1.15rem 4rem}
 .hero{padding:3.2rem 0 1.4rem}
 .surtitre{color:var(--accent2);font-weight:700;letter-spacing:.04em;text-transform:uppercase;font-size:.82rem;margin:0 0 .6rem}
@@ -586,6 +602,14 @@ def cartes(contenu):
     return re.sub(r'<div class="tableau"><table>.*?</table></div>', tableau, contenu, flags=re.S)
 
 
+COURTS_NAV = {
+    "fr": {"/": "Chat", "/article/": "Article", "/status/": "Statut", "https://ko-fi.com/hidigoudi": "Soutenir", "https://matthieu.meurillon.net/": "Auteur"},
+    "en": {"/": "Chat", "/article/en/": "Article", "/status/": "Status", "https://ko-fi.com/hidigoudi": "Support", "https://matthieu.meurillon.net/": "Author"},
+}
+BOUTONS_COURTS = {
+    "fr": [("📊 L'état du service en direct", "📊 État du service"), ("💻 Le code sur GitHub", "💻 Le code")],
+    "en": [("📊 See the live service status", "📊 Live status"), ("💻 The code on GitHub", "💻 The code")],
+}
 PILE = ["Kubernetes", "OpenTofu", "Envoy Gateway", "cert-manager", "LiteLLM", "llama.cpp", "Qwen3", "Open WebUI", "PostgreSQL + pgvector", "Redis", "Prometheus", "Grafana"]
 ROMAINS = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"]
 MOTIF_CHAPITRE = re.compile(r'<section id="([a-z0-9-]+)">\s*<h2><span class="num">(\d+)</span>(.*?)</h2>', re.S)
@@ -672,6 +696,8 @@ def page(langue, contenu, hote):
     contenu = re.sub(r"\{\{schema:([a-z-]+)\}\}", lambda m: SCHEMAS[m.group(1)](L[langue]), contenu)
     contenu, marge, tiroir = navigation(langue, contenu, minutes)
     contenu = re.sub(r"(<h1>)(.+?[.!?])\s+(.+?)(</h1>)", lambda m: f'{m.group(1)}{m.group(2)} <span class="sous">{m.group(3)}</span>{m.group(4)}', contenu, count=1, flags=re.S)
+    for long_, court in BOUTONS_COURTS[langue]:
+        contenu = contenu.replace(f'>{long_}</a>', f'><span class="long">{long_}</span><span class="court" aria-hidden="true">{court}</span></a>', 1)
     pile = "".join(f"<li>{x}</li>" for x in PILE)
     contenu = re.sub(r'(<div class="actions">.*?</div>)', lambda m: m.group(1) + f'\n  <ul class="pile" aria-label="{c["pile"]}">{pile}</ul>', contenu, count=1, flags=re.S)
     autre_langue = next(l for l in LANGUES if l != langue)
@@ -681,8 +707,10 @@ def page(langue, contenu, hote):
         classe = ' class="soutenir"' if "ko-fi" in cible else (' class="auteur"' if "meurillon" in cible else "")
         courant = ' aria-current="page"' if cible == c["chemin"] else ""
         cible_ext = ' target="_blank" rel="noopener noreferrer"' if externe else ""
-        ico, _, libelle = texte.partition(" ")   # emoji masqué sur téléphone : deux rangées de liens au lieu de trois
-        nav += f'<li><a href="{cible}"{classe}{courant}{cible_ext}><span class="ico" aria-hidden="true">{ico} </span>{esc(libelle)}</a></li>'
+        ico, _, libelle = texte.partition(" ")   # sur téléphone : sans émoji, libellé court, une seule rangée
+        court = COURTS_NAV[langue].get(cible)
+        etiquette = (f'<span class="long">{esc(libelle)}</span><span class="court" aria-hidden="true">{esc(court)}</span>' if court else esc(libelle))
+        nav += f'<li><a href="{cible}"{classe}{courant}{cible_ext}><span class="ico" aria-hidden="true">{ico} </span>{etiquette}</a></li>'
     autre_texte, autre_url = c["autre_langue"]
     # Sélecteur FR | EN sans JavaScript ; lang= sur chaque libellé pour les lecteurs d'écran.
     langues = "".join(
@@ -694,6 +722,9 @@ def page(langue, contenu, hote):
               "inLanguage": langue, "datePublished": DATE, "dateModified": DATE, "url": url, "image": base + f"/article/apercu-{langue}.png",
               "author": {"@type": "Person", "url": "https://matthieu.meurillon.net/"}, "keywords": "LLM, inference, Kubernetes, LiteLLM, Open WebUI, llama.cpp, MLOps"}
     titre_page = c["titre"]
+    externe = ' target="_blank" rel="noopener noreferrer"'
+    liens_pied = " · ".join([f'<a href="{u}"{externe if e else ""}>{x}</a>' for x, u, e in c["nav"]]
+                            + [f'<a href="https://github.com/Hidigoudi/chatbot-factory"{externe}>{"💻 Le code" if langue == "fr" else "💻 Code"}</a>'])
     return f"""<!doctype html>
 <html lang="{langue}">
 <head>
@@ -733,9 +764,10 @@ def page(langue, contenu, hote):
 {contenu}
 </main>
 {tiroir}
-<a class="vers-haut" href="#haut" aria-label="{esc(c["vers_haut_aria"])}" title="{esc(c["vers_haut_aria"])}">↑</a>
+<noscript><style>.vers-haut.cache{{opacity:1;pointer-events:auto;transform:none}}</style></noscript>
+<a class="vers-haut cache" href="#haut" aria-label="{esc(c["vers_haut_aria"])}" title="{esc(c["vers_haut_aria"])}">↑</a>
 <footer>
-<p class="liens-pied">{" · ".join(f'<a href="{u}"{" target=" + chr(34) + "_blank" + chr(34) + " rel=" + chr(34) + "noopener noreferrer" + chr(34) if e else ""}>{x}</a>' for x, u, e in c["nav"])}</p>
+<p class="liens-pied">{liens_pied}</p>
 <p>{esc(c["pied"])}</p>
 <p class="retour-haut"><a href="#haut">{esc(c["vers_haut"])}</a></p>
 <p class="autre-langue"><a href="{autre_url}" hreflang="{"en" if langue == "fr" else "fr"}" lang="{"en" if langue == "fr" else "fr"}">{autre_texte}</a></p>

@@ -5,6 +5,7 @@
   <div class="actions">
     <a class="bouton principal" href="/">💬 Try the chat</a>
     <a class="bouton" href="/status/">📊 See the live service status</a>
+    <a class="bouton" href="https://github.com/Hidigoudi/chatbot-factory" target="_blank" rel="noopener noreferrer">💻 The code on GitHub</a>
   </div>
   <ul class="chiffres">
     <li><strong>≈ 15</strong><span>tokens/s on CPU (Qwen3-4B)</span></li>
@@ -567,6 +568,7 @@ containers:
 <section id="reproduce">
   <h2><span class="num">19</span>Reproduce it yourself</h2>
   <p class="retenir">Six steps deploy everything, six commands prove it works, and the exact versions are listed below.</p>
+  <p>All the code is public, under the MIT license: <a href="https://github.com/Hidigoudi/chatbot-factory" target="_blank" rel="noopener noreferrer">github.com/Hidigoudi/chatbot-factory</a>. It contains no secrets: keys and passwords are generated at deploy time.</p>
   <p>Everything is driven by small scripts, in chapter order. Each step has its deploy command and its proof command:</p>
 <pre><code># 1. The cluster and its pools (OpenTofu, encrypted state)
 bash scripts/k0.sh deployer
