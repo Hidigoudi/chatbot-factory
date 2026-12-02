@@ -1,0 +1,415 @@
+# K4 : Open WebUI, le chat. Les modèles passent tous par LiteLLM, avec une clé virtuelle propre (créée par scripts/k4.sh) :
+# on la révoque ou la limite sans toucher au chat. Les embeddings du RAG passent aussi par LiteLLM.
+# Sans état (PostgreSQL + pgvector, Redis), donc deux instances et des mises à jour sans coupure.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: open-webui
+  namespace: llm
+  labels: { app: open-webui }
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0              # l'ancienne instance ne s'arrête qu'une fois la nouvelle prête
+  selector:
+    matchLabels: { app: open-webui }
+  template:
+    metadata:
+      labels: { app: open-webui }
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        custom.kaas.infomaniak.cloud/workload: system
+      terminationGracePeriodSeconds: 60      # le temps de finir les réponses en cours
+      affinity:
+        podAntiAffinity:                     # une instance par nœud si possible
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector: { matchLabels: { app: open-webui } }
+      # L'image tourne en root par défaut (HOME=/root) : utilisateur imposé, dossiers d'écriture explicites plus bas.
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: open-webui
+          # Open WebUI v0.13.5 (image du 25/11/2026).
+          image: ghcr.io/open-webui/open-webui@sha256:e0dc5a8bf5c71cadf339d1e7b9408b357da75fb2854f82cad57a1609fadf2a22
+          env:
+            # État hors du pod
+            - name: OWU_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: etat, key: openwebui-db-password } }
+            - name: REDIS_PASSWORD
+              valueFrom: { secretKeyRef: { name: etat, key: redis-password } }
+            - { name: DATABASE_URL, value: "postgresql://openwebui:$(OWU_DB_PASSWORD)@postgres:5432/openwebui" }
+            - { name: VECTOR_DB, value: pgvector }
+            - { name: PGVECTOR_DB_URL, value: "postgresql://openwebui:$(OWU_DB_PASSWORD)@postgres:5432/openwebui" }
+            - { name: PGVECTOR_CREATE_EXTENSION, value: "false" }           # créée à l'init de PostgreSQL (super-utilisateur requis)
+            - { name: REDIS_URL, value: "redis://:$(REDIS_PASSWORD)@redis:6379/0" }
+            - { name: ENABLE_WEBSOCKET_SUPPORT, value: "true" }
+            - { name: WEBSOCKET_MANAGER, value: redis }
+            - { name: WEBSOCKET_REDIS_URL, value: "redis://:$(REDIS_PASSWORD)@redis:6379/0" }
+            # Seuls dossiers en écriture (racine en lecture seule)
+            - { name: HOME, value: /tmp }
+            - { name: DATA_DIR, value: /data }
+            - { name: STATIC_DIR, value: /data/static }     # l'appli y recopie ses fichiers statiques au démarrage
+            - { name: ENABLE_OPENAI_API, value: "true" }
+            - { name: DEFAULT_MODELS, value: auto }          # le routeur choisit modèle et effort
+            # Cette version ajoute à chaque message la description de ses outils intégrés, ~2 800 jetons (un visiteur a eu le 02/12
+            # « request (2791 tokens) exceeds the available context size »). Sur CPU, plus d'une minute avant le premier mot.
+            - { name: DEFAULT_MODEL_METADATA, value: '{"capabilities": {"builtin_tools": false}}' }
+            - { name: ENABLE_OLLAMA_API, value: "false" }
+            - { name: OPENAI_API_BASE_URL, value: "http://litellm:4000/v1" }
+            - name: OPENAI_API_KEY
+              valueFrom: { secretKeyRef: { name: open-webui, key: api-key } }
+            - { name: RAG_EMBEDDING_ENGINE, value: openai }
+            - { name: RAG_EMBEDDING_MODEL, value: qwen3-embedding }
+            - { name: RAG_OPENAI_API_BASE_URL, value: "http://litellm:4000/v1" }
+            - name: RAG_OPENAI_API_KEY               # clé dédiée, limitée au modèle d'embeddings
+              valueFrom: { secretKeyRef: { name: open-webui, key: embeddings-key } }
+            # Inscription fermée par défaut : bash scripts/k4.sh public l'ouvre après avoir vérifié les protections,
+            # bash scripts/k4.sh prive la referme.
+            - { name: ENABLE_SIGNUP, value: "__INSCRIPTION__" }
+            - { name: DEFAULT_USER_ROLE, value: user }
+            - { name: ENABLE_SIGNUP_PASSWORD_CONFIRMATION, value: "true" }
+            - { name: WEBUI_SESSION_COOKIE_SECURE, value: "true" }
+            - { name: WEBUI_AUTH_COOKIE_SECURE, value: "true" }
+            # L'admin ne lit pas les conversations des autres et n'exporte rien.
+            - { name: ENABLE_ADMIN_CHAT_ACCESS, value: "false" }
+            - { name: ENABLE_ADMIN_EXPORT, value: "false" }
+            # Surface réduite pour les visiteurs (l'admin garde le RAG).
+            - { name: ENABLE_CHANNELS, value: "false" }
+            - { name: ENABLE_NOTES, value: "false" }
+            # Conversations des visiteurs non enregistrées : temporaires imposées, la base refuse de les créer pour un non-admin
+            # (vérifié dans le code de cette version). Rien à fuiter, rien pour remplir la base ; en contrepartie, pas d'historique.
+            - { name: USER_PERMISSIONS_CHAT_TEMPORARY, value: "true" }
+            - { name: USER_PERMISSIONS_CHAT_TEMPORARY_ENFORCED, value: "true" }
+            - { name: ENABLE_FOLDERS, value: "false" }
+            - { name: USER_PERMISSIONS_FEATURES_FOLDERS, value: "false" }
+            - { name: ENABLE_MESSAGE_RATING, value: "false" }                  # les notes stockaient une copie de la conversation
+            - { name: ENABLE_USER_WEBHOOKS, value: "false" }
+            - { name: USER_PERMISSIONS_CHAT_FILE_UPLOAD, value: "false" }
+            - { name: USER_PERMISSIONS_CHAT_WEB_UPLOAD, value: "false" }      # le serveur irait chercher la page
+            - { name: USER_PERMISSIONS_CHAT_CONTROLS, value: "false" }
+            - { name: USER_PERMISSIONS_CHAT_PARAMS, value: "false" }
+            - { name: USER_PERMISSIONS_CHAT_SYSTEM_PROMPT, value: "false" }
+            # Sans ça, un utilisateur ordinaire ne voit aucun modèle de LiteLLM (« Model not found »).
+            - { name: BYPASS_MODEL_ACCESS_CONTROL, value: "true" }
+            # Revue de sécurité : un invité ne publie rien sur notre domaine, n'exécute pas de code, n'ajoute ni outil ni modèle.
+            - { name: USER_PERMISSIONS_CHAT_SHARE, value: "false" }           # sinon un lien public /s/... servirait n'importe quel contenu depuis notre domaine
+            # Par défaut « * » avec cookies : n'importe quel site, y compris un autre *.sslip.io, pouvait lire la session d'un visiteur.
+            - { name: CORS_ALLOW_ORIGIN, value: "https://__HOTE__" }
+            - { name: USER_PERMISSIONS_CHAT_STT, value: "false" }               # transcription audio trop lourde sur CPU
+            - { name: USER_PERMISSIONS_CHAT_TTS, value: "false" }
+            - { name: USER_PERMISSIONS_CHAT_CALL, value: "false" }
+            # Longueur de réponse par défaut, rien de plus : une requête peut demander davantage. Le vrai plafond est dans le filtre
+            # attente.py plus bas (--n-predict côté serveur ne plafonnait rien non plus, constaté).
+            - { name: DEFAULT_MODEL_PARAMS, value: '{"max_tokens": 1024}' }
+            - { name: ENABLE_CODE_INTERPRETER, value: "false" }
+            - { name: ENABLE_CODE_EXECUTION, value: "false" }
+            - { name: USER_PERMISSIONS_FEATURES_CODE_INTERPRETER, value: "false" }
+            - { name: USER_PERMISSIONS_FEATURES_WEB_SEARCH, value: "false" }
+            - { name: USER_PERMISSIONS_FEATURES_IMAGE_GENERATION, value: "false" }
+            - { name: USER_PERMISSIONS_WORKSPACE_TOOLS_ACCESS, value: "false" }
+            - { name: USER_PERMISSIONS_WORKSPACE_MODELS_ACCESS, value: "false" }
+            - { name: RAG_FILE_MAX_SIZE, value: "2" }                         # Mo
+            - { name: RAG_FILE_MAX_COUNT, value: "3" }
+            # Activées par défaut dans cette version, inutiles ou abusables ici : les automatisations planifiées chargeraient
+            # le modèle en continu et leurs webhooks sortent vers Internet.
+            - { name: ENABLE_AUTOMATIONS, value: "false" }
+            - { name: ENABLE_AUTOMATION_WEBHOOKS, value: "false" }
+            - { name: ENABLE_CALENDAR, value: "false" }
+            - { name: ENABLE_MEMORIES, value: "false" }
+            - { name: ENABLE_USER_STATUS, value: "false" }
+            - { name: SHOW_ADMIN_DETAILS, value: "false" }                    # masque l'identifiant de l'admin aux visiteurs
+            - { name: JWT_EXPIRES_IN, value: "7d" }                           # au lieu de 4 semaines
+            - { name: WEBUI_ADMIN_EMAIL, value: "admin@example.com" }
+            - { name: WEBUI_ADMIN_NAME, value: "Administrateur" }
+            - name: WEBUI_ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: open-webui, key: admin-password } }
+            - name: WEBUI_SECRET_KEY
+              valueFrom: { secretKeyRef: { name: open-webui, key: secret-key } }
+            # Config lue depuis ce fichier, pas depuis la base : sinon elle dérive en silence.
+            - { name: ENABLE_PERSISTENT_CONFIG, value: "false" }
+            # Pas d'appels sortants (télémétrie déjà coupée par l'image, et le réseau est fermé de toute façon).
+            - { name: OFFLINE_MODE, value: "true" }
+            - { name: ENABLE_VERSION_UPDATE_CHECK, value: "false" }
+            - { name: ENABLE_COMMUNITY_SHARING, value: "false" }
+            # Pas de génération automatique (titres, tags, suggestions) : avec 2 emplacements CPU, elle prendrait la place des vraies questions.
+            - { name: ENABLE_TITLE_GENERATION, value: "false" }
+            - { name: ENABLE_TAGS_GENERATION, value: "false" }
+            - { name: ENABLE_FOLLOW_UP_GENERATION, value: "false" }
+            - { name: ENABLE_AUTOCOMPLETE_GENERATION, value: "false" }
+            - { name: ENABLE_SEARCH_QUERY_GENERATION, value: "false" }
+            - { name: ENABLE_RETRIEVAL_QUERY_GENERATION, value: "false" }
+            - { name: WEBUI_NAME, value: "Chatbot du micro-lab" }
+            # Bandeau affiché à tous les visiteurs : ce qui marche, ce qui ne marche pas, le mode d'emploi.
+            - name: WEBUI_BANNERS
+              # rel="external" et data-sveltekit-reload, sinon le routeur de l'interface intercepte les liens (page introuvable).
+              # Changer « timestamp » avec le texte, pour qu'Open WebUI réaffiche le bandeau.
+              value: |
+                [{"id": "bienvenue-micro-lab", "type": "info", "title": "Bienvenue", "content": "👋 **Bienvenue dans le micro-lab !** De petits modèles ouverts (Qwen3) tournent ici sur **CPU, sans GPU** : ils sont lents, et souvent dans l'erreur.<br>✅ **Bien** : discuter, expliquer simplement, reformuler, traduire, un petit bout de code. ⚠️ **Peu fiable** : faits précis, chiffres, dates. ⛔ **Pas ici** : fichiers, recherche web, images, voix.<br>Réponses de 1 024 jetons au plus, conversations temporaires, « occupé » s'il y a foule. N'écrivez aucune donnée personnelle.<br><a href=\"/article/#essayer\" rel=\"external\" data-sveltekit-reload>🧭 Mode d'emploi</a> <a href=\"/article/en/#try\" rel=\"external\" data-sveltekit-reload>🧭 Guide in English</a> <a href=\"/article/\" rel=\"external\" data-sveltekit-reload>📖 L'article</a> <a href=\"/status/\" rel=\"external\" data-sveltekit-reload>📊 État du service</a> <a href=\"https://ko-fi.com/hidigoudi\" target=\"_blank\" rel=\"external noopener noreferrer\">☕ Soutenir</a> <a href=\"https://matthieu.meurillon.net/\" target=\"_blank\" rel=\"external noopener noreferrer\">🌐 L'auteur</a>", "dismissible": false, "timestamp": 1796227200}]
+            # Suggestions de l'accueil : chacune tombe sur un palier différent du routeur (vérifié avec « auto »).
+            - name: DEFAULT_PROMPT_SUGGESTIONS
+              value: |
+                [{"title": ["Explique-moi simplement", "ce qu'est un modèle de langage"], "content": "Explique-moi simplement, en 5 phrases, ce qu'est un modèle de langage."},
+                 {"title": ["Traduis en anglais", "→ le petit modèle, très rapide"], "content": "Traduis en anglais : « Je suis en retard, j'arrive dans dix minutes. »"},
+                 {"title": ["Écris une fonction Python", "→ le 4B réfléchit un peu avant"], "content": "Écris une fonction Python qui inverse une chaîne de caractères, avec un exemple."},
+                 {"title": ["Raisonne étape par étape", "→ le 4B réfléchit plus (≈ 35 s)"], "content": "Raisonne étape par étape : combien font 17 × 23 ?"},
+                 {"title": ["Ask in English", "it works too"], "content": "In three sentences, what is quantization in LLMs?"}]
+            - name: MODEL_ORDER_LIST
+              value: '["auto", "qwen3-4b", "qwen3-0.6b", "qwen3-4b-reflexion"]'
+          ports:
+            - { name: http, containerPort: 8080 }
+          lifecycle:
+            preStop:                         # 10 s pour que la passerelle retire le pod avant son arrêt
+              exec: { command: ["sleep", "10"] }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: tmp, mountPath: /tmp }
+          resources:
+            requests: { cpu: 250m, memory: 768Mi }
+            limits: { memory: 3Gi }
+          startupProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            failureThreshold: 72
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 6
+        # Réconciliateur. Open WebUI referme l'inscription chaque fois qu'il crée l'admin depuis l'environnement
+        # (« Disable signup since we now have an admin »), donc à chaque base neuve. Cette boucle remet l'état voulu
+        # toutes les 30 s, comme un contrôleur Kubernetes.
+        - name: reconcilier
+          image: ghcr.io/open-webui/open-webui@sha256:e0dc5a8bf5c71cadf339d1e7b9408b357da75fb2854f82cad57a1609fadf2a22
+          command: ["python3", "-u", "/reconcile/reconcile.py"]
+          env:
+            - { name: HOME, value: /tmp }
+            - { name: WEBUI_ADMIN_EMAIL, value: "admin@example.com" }
+            - name: WEBUI_ADMIN_PASSWORD
+              valueFrom: { secretKeyRef: { name: open-webui, key: admin-password } }
+            - { name: VOULU_INSCRIPTION, value: "__INSCRIPTION__" }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: reconcile, mountPath: /reconcile, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+          resources:
+            requests: { cpu: 10m, memory: 48Mi }
+            limits: { memory: 160Mi }
+      volumes:
+        - { name: reconcile, configMap: { name: open-webui-reconcile } }
+        - { name: data, emptyDir: { sizeLimit: 2Gi } }
+        - { name: tmp, emptyDir: { sizeLimit: 512Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: open-webui
+  namespace: llm
+  labels: { app: open-webui }
+spec:
+  selector: { app: open-webui }
+  ports:
+    - { name: http, port: 8080, targetPort: http }
+---
+# Code du réconciliateur (sidecar d'Open WebUI ci-dessus).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: open-webui-reconcile
+  namespace: llm
+data:
+  # Filtre Open WebUI, installé et activé pour tous par le réconciliateur : message d'attente jusqu'au premier mot (sur CPU,
+  # lire la question et réfléchir prend plusieurs secondes) et plafond de longueur des réponses des visiteurs.
+  attente.py: |
+    """
+    title: Attente sympathique et garde-fou (micro-lab)
+    description: Affiche un message pendant que le modèle (sur CPU) lit la question, l'efface au premier mot, et plafonne la longueur des réponses des visiteurs.
+    version: 2
+    """
+    import random
+
+    PLAFOND = 1024   # jetons par réponse visiteur : déjà une à deux minutes de calcul sur CPU
+
+    MESSAGES = [
+        "🧠 Le modèle lit votre question… il tourne sur CPU, comptez quelques secondes.",
+        "⚙️ Les processeurs chauffent un peu : la réponse arrive.",
+        "🐢 Petit modèle, petit serveur : encore un instant…",
+        "🔎 Lecture de la question en cours, le premier mot arrive bientôt.",
+    ]
+
+
+    class Filter:
+        def __init__(self):
+            self.en_attente = set()   # message_id dont le message d'attente est encore affiché
+
+        async def inlet(self, body: dict, __event_emitter__=None, __metadata__=None, __user__=None) -> dict:
+            # Plafond visiteur (sans lui : 3 000 jetons demandés, 2 272 obtenus).
+            if (__user__ or {}).get("role") != "admin":
+                for cle in ("max_tokens", "max_completion_tokens"):
+                    if cle in body and not (isinstance(body[cle], int) and 0 < body[cle] <= PLAFOND):
+                        body[cle] = PLAFOND
+                body.setdefault("max_tokens", PLAFOND)
+            if __event_emitter__:
+                message = random.choice(MESSAGES)
+                if "reflexion" in str(body.get("model", "")):
+                    message += " Il va d'abord réfléchir : sa réflexion s'affichera au fur et à mesure."
+                await __event_emitter__({"type": "status", "data": {"description": message, "done": False}})
+                self.en_attente.add((__metadata__ or {}).get("message_id"))
+            return body
+
+        async def stream(self, event: dict, __event_emitter__=None, __metadata__=None) -> dict:
+            cle = (__metadata__ or {}).get("message_id")
+            if __event_emitter__ and cle in self.en_attente:          # premier morceau : on efface le message, une fois
+                self.en_attente.discard(cle)
+                await __event_emitter__({"type": "status", "data": {"description": "", "done": True, "hidden": True}})
+            return event
+
+        async def outlet(self, body: dict, __event_emitter__=None, __metadata__=None) -> dict:
+            cle = (__metadata__ or {}).get("message_id")
+            if __event_emitter__ and cle in self.en_attente:          # réponse sans streaming : on efface à la fin
+                self.en_attente.discard(cle)
+                await __event_emitter__({"type": "status", "data": {"description": "", "done": True, "hidden": True}})
+            return body
+  reconcile.py: |
+    """Réconciliateur Open WebUI : remet la configuration voulue toutes les 30 s.
+
+    Connexion admin en local (127.0.0.1, sans passer par la passerelle). Un échec n'est pas grave : on réessaie au tour suivant.
+    """
+    import json
+    import os
+    import time
+    import urllib.error
+    import urllib.request
+
+    BASE = "http://127.0.0.1:8080"
+    VOULU = {
+        "ENABLE_SIGNUP": os.environ.get("VOULU_INSCRIPTION", "false").lower() == "true",
+        "ENABLE_AUTOMATIONS": False,
+        "ENABLE_AUTOMATION_WEBHOOKS": False,
+        "ENABLE_CALENDAR": False,
+        "ENABLE_API_KEYS": False,
+        "ENABLE_COMMUNITY_SHARING": False,
+    }
+
+
+    def appel(methode, chemin, corps=None, jeton=None):
+        entetes = {"Content-Type": "application/json"}
+        if jeton:
+            entetes["Authorization"] = "Bearer " + jeton
+        donnees = json.dumps(corps).encode() if corps is not None else None
+        requete = urllib.request.Request(BASE + chemin, data=donnees, method=methode, headers=entetes)
+        with urllib.request.urlopen(requete, timeout=30) as r:
+            return json.loads(r.read())
+
+
+    SUFFIXE_INVITE = "@invite.example.com"        # comptes créés par le service invité
+    PLAFOND_INVITES = 1500                        # au-delà, on supprime les plus anciens
+    INACTIF_APRES = 36 * 3600                     # secondes
+    cycle = 0
+
+
+    def installer_filtre(jeton):
+        """Crée, met à jour ou active le filtre attente_cpu, pour tous les modèles."""
+        code = open("/reconcile/attente.py").read()
+        corps = {"id": "attente_cpu", "name": "Attente sympathique", "content": code, "meta": {"description": "Message d'attente avant le premier mot"}}
+        try:
+            existant = appel("GET", "/api/v1/functions/id/attente_cpu", jeton=jeton)
+        except Exception:  # noqa: BLE001 (absent)
+            existant = None
+        if not existant:
+            existant = appel("POST", "/api/v1/functions/create", corps, jeton)
+            print("filtre « attente sympathique » installé", flush=True)
+        elif existant.get("content") != code:
+            existant = appel("POST", "/api/v1/functions/id/attente_cpu/update", corps, jeton)
+            print("filtre « attente sympathique » mis à jour", flush=True)
+        if not existant.get("is_active"):
+            existant = appel("POST", "/api/v1/functions/id/attente_cpu/toggle", None, jeton)
+        if not existant.get("is_global"):
+            appel("POST", "/api/v1/functions/id/attente_cpu/toggle/global", None, jeton)
+
+
+    def purger_invites(jeton):
+        """Supprime les invités inactifs, puis les plus anciens au-delà du plafond."""
+        maintenant = time.time()
+        invites = [u for u in appel("GET", "/api/v1/users/all", jeton=jeton)["users"] if u["email"].endswith(SUFFIXE_INVITE) and u["role"] != "admin"]
+        activite = lambda u: u.get("last_active_at") or maintenant   # sans date : supposée récente, pour ne jamais supprimer à tort
+        abandonnes = [u for u in invites if activite(u) < maintenant - INACTIF_APRES]
+        restants = sorted((u for u in invites if u not in abandonnes), key=activite)
+        exces = restants[: max(0, len(restants) - PLAFOND_INVITES)]
+        for u in abandonnes + exces:
+            appel("DELETE", "/api/v1/users/" + u["id"], jeton=jeton)
+        if abandonnes or exces:
+            print("purge : %d compte(s) invité(s) supprimé(s) (%d abandonnés, %d au-delà du plafond) ; %d restent" % (len(abandonnes) + len(exces), len(abandonnes), len(exces), len(restants) - len(exces)), flush=True)
+
+
+    def un_seul_administrateur(jeton):
+        """Rétrograde tout admin autre que celui de la config (voir l'incident décrit dans invite.py)."""
+        for u in appel("GET", "/api/v1/users/all", jeton=jeton)["users"]:
+            if u["role"] == "admin" and u["email"] != os.environ["WEBUI_ADMIN_EMAIL"]:
+                appel("POST", "/api/v1/users/%s/update" % u["id"], {"role": "user"}, jeton)
+                print("ALERTE : le compte %s était administrateur : rétrogradé en simple utilisateur" % u["id"], flush=True)
+
+
+    def connexion():
+        return appel("POST", "/api/v1/auths/signin", {"email": os.environ["WEBUI_ADMIN_EMAIL"], "password": os.environ["WEBUI_ADMIN_PASSWORD"]})["token"]
+
+
+    # On garde le jeton (valable 7 jours) : Open WebUI limite à 15 connexions par 3 min et par compte, et deux instances qui
+    # se reconnectaient toutes les 30 s épuisaient presque ce quota (l'admin recevait des 429).
+    jeton = None
+    while True:
+        try:
+            if not jeton:
+                jeton = connexion()
+            try:
+                cfg = appel("GET", "/api/v1/auths/admin/config", jeton=jeton)
+            except urllib.error.HTTPError as e:
+                if e.code != 401:
+                    raise
+                jeton = connexion()                       # jeton expiré ou base recréée
+                cfg = appel("GET", "/api/v1/auths/admin/config", jeton=jeton)
+            ecarts = {k: v for k, v in VOULU.items() if k in cfg and cfg[k] != v}
+            if ecarts:
+                cfg.update(ecarts)
+                appel("POST", "/api/v1/auths/admin/config", cfg, jeton)
+                print("réconciliation : corrigé %s" % ecarts, flush=True)
+            un_seul_administrateur(jeton)
+            installer_filtre(jeton)
+            if cycle % 10 == 0:                       # toutes les 5 minutes
+                purger_invites(jeton)
+            cycle += 1
+        except Exception as e:  # serveur en cours de (re)démarrage : on réessaiera
+            print("réconciliation différée : %s" % e, flush=True)
+        time.sleep(30)
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: open-webui
+  namespace: llm
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels: { app: open-webui }

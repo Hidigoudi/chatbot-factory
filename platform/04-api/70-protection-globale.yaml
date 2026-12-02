@@ -1,0 +1,59 @@
+# K4 : protection du lien public, variante globale (appliquée par bash scripts/k4.sh public).
+# Refuser vite (429/503) plutôt que laisser une file se former : 10 emplacements de calcul en tout (2 copies du 4B × 4, 0,6B × 2).
+# Étages suivants : la clé LiteLLM d'Open WebUI (débit, jetons, requêtes simultanées), puis llama.cpp.
+# Pas de limite par visiteur, voir 71-protection-par-ip.yaml. Compteurs par instance d'Envoy (2) : jusqu'au double en pratique.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: protection-chatbot
+  namespace: llm
+spec:
+  targetRefs:
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: chatbot }
+  rateLimit:
+    local:
+      rules:
+        # Envoi de message : bien au-dessus de ce que le modèle traite, juste pour couper les rafales.
+        - clientSelectors:
+            - methods: [{ value: POST }]
+              path: { type: PathPrefix, value: /api/chat/completions }
+          limit: { requests: 30, unit: Minute }
+        # Connexion et inscription : freine les inscriptions en masse et les essais de mots de passe.
+        - clientSelectors:
+            - methods: [{ value: POST }]
+              path: { type: PathPrefix, value: /api/v1/auths }
+          limit: { requests: 30, unit: Minute }
+        # Le 02/12, une règle « toute écriture » avec quatre méthodes dans un sélecteur a été rejetée par Envoy (« duplicate
+        # descriptor in the local rate descriptor »), qui a gardé l'ancienne config en silence, objet toujours « Accepted ».
+        # Leçon : lire les logs des proxys après chaque changement. Règle retirée, la liste blanche de 50-routes.yaml.tpl suffit.
+        # Tout le reste (l'interface charge beaucoup de petits fichiers) : large, mais borné.
+        - limit: { requests: 3000, unit: Minute }
+  # Disjoncteur de la passerelle seulement, le modèle est protégé plus loin. À 100 requêtes simultanées, un seul navigateur
+  # le déclenchait en chargeant l'interface en HTTP/2 (26 fichiers sur 120 en « 503 overflow »).
+  circuitBreaker:
+    maxPendingRequests: 1024
+    maxParallelRequests: 2048
+  # 256 Kio max par requête (413 au-delà) : un message avec toute la conversation (4 096 jetons) tient largement.
+  # Ce mode coupe les websockets, d'où leur route à part.
+  requestBuffer:
+    limit: 256Ki
+    mode: BufferAndLimit
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: protection-api
+  namespace: llm
+spec:
+  targetRefs:
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: api }
+  rateLimit:
+    local:
+      rules:
+        - clientSelectors:
+            - methods: [{ value: POST }]
+          limit: { requests: 60, unit: Minute }
+        - limit: { requests: 300, unit: Minute }
+  circuitBreaker:
+    maxPendingRequests: 10          # l'API n'attend pas : peu d'emplacements, on refuse vite
+    maxParallelRequests: 8

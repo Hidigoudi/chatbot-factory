@@ -1,0 +1,265 @@
+# K4 : service invité. Sur « / », le visiteur arrive directement dans le chat, sans page de connexion : compte jetable
+# (mot de passe aléatoire que personne ne connaît), session ouverte, redirection. Aux visites suivantes, on vérifie la session.
+#
+# Un point d'entrée qui crée des comptes tout seul est une cible. Parades :
+#   1. l'inscription directe est refusée à la passerelle, donc seul le plafond de ce service compte ;
+#   2. créations plafonnées par minute et par heure, « réessayez » au-delà ;
+#   3. un invité n'est jamais admin, n'envoie pas de fichiers, ses conversations sont temporaires ;
+#   4. le réconciliateur d'Open WebUI purge les invités inactifs (toutes les 5 min) et plafonne leur nombre ;
+#   5. en aval, LiteLLM et la passerelle plafonnent de toute façon le débit vers les modèles.
+# Limite : le load balancer masque l'IP du visiteur, donc tous ces plafonds sont globaux.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: invite-script
+  namespace: llm
+data:
+  invite.py: |
+    """Service invité : crée un compte jetable à la première visite et envoie le visiteur dans le chat. Bibliothèque standard uniquement."""
+    import json
+    import os
+    import re
+    import secrets
+    import threading
+    import time
+    import urllib.error
+    import urllib.request
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    WEBUI = os.environ.get("WEBUI_URL", "http://open-webui:8080")
+    MAX_MINUTE = int(os.environ.get("MAX_PAR_MINUTE", "20"))     # créations de comptes, par réplique
+    MAX_HEURE = int(os.environ.get("MAX_PAR_HEURE", "300"))
+    DOMAINE = "invite.example.com"                               # suffixe repéré par le réconciliateur pour purger les invités
+    verrou = threading.Lock()
+    creations = []                                               # horodatages des créations récentes
+
+
+    def autorise_creation():
+        maintenant = time.time()
+        with verrou:
+            while creations and creations[0] < maintenant - 3600:
+                creations.pop(0)
+            if len(creations) >= MAX_HEURE or sum(1 for t in creations if t > maintenant - 60) >= MAX_MINUTE:
+                return False
+            creations.append(maintenant)
+            return True
+
+
+    def appel(methode, chemin, corps=None, jeton=None, delai=15):
+        """Renvoie (code, en-têtes, octets) ; lève une exception si Open WebUI est injoignable."""
+        entetes = {"Content-Type": "application/json"}
+        if jeton:
+            entetes["Authorization"] = "Bearer " + jeton
+        donnees = json.dumps(corps).encode() if corps is not None else None
+        requete = urllib.request.Request(WEBUI + chemin, data=donnees, method=methode, headers=entetes)
+        try:
+            with urllib.request.urlopen(requete, timeout=delai) as r:
+                return r.status, r.headers, r.read()
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers, e.read()
+
+
+    def session_valide(jeton):
+        """True / False ; None si Open WebUI ne répond pas."""
+        if not jeton:
+            return False
+        try:
+            return appel("GET", "/api/v1/auths/", jeton=jeton)[0] == 200
+        except Exception:  # noqa: BLE001
+            return None
+
+
+    # Incident du 02/12 : sur une base neuve, Open WebUI fait admin le premier compte créé. Pendant un redéploiement, ce service
+    # a créé un invité avant l'admin, et l'invité est devenu admin (jamais utilisé, rétrogradé aussitôt). Deux garde-fous indépendants :
+    #   1. avant : tant qu'Open WebUI est en « onboarding » (aucun compte, visible dans /api/config), on ne crée rien ;
+    #   2. après : si le compte n'a pas le rôle « user », sa session n'est pas remise au visiteur.
+    def base_initialisee():
+        code, _, corps = appel("GET", "/api/config")
+        return code == 200 and not json.loads(corps).get("onboarding", False)
+
+
+    def creer_invite():
+        if not base_initialisee():
+            print("création refusée : Open WebUI n'a pas encore d'administrateur", flush=True)
+            return None
+        mot_de_passe = secrets.token_urlsafe(24)
+        courriel = "invite-%s@%s" % (secrets.token_hex(8), DOMAINE)
+        code, entetes, corps = appel("POST", "/api/v1/auths/signup", {"name": "Invité", "email": courriel, "password": mot_de_passe, "profile_image_url": ""})
+        if code != 200:
+            return None
+        donnees = json.loads(corps)
+        if donnees.get("role") != "user":
+            print("ALERTE : un compte invité a reçu le rôle %r : session refusée" % donnees.get("role"), flush=True)
+            return None
+        return donnees["token"], (entetes.get_all("Set-Cookie") or [])
+
+
+    PAGE_SESSION = """<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>Préparation de votre session…</title>
+    <body style="font:17px system-ui,sans-serif;margin:3rem 1.25rem;color:#222;background:#fff">
+    <p>Préparation de votre session…</p>
+    <noscript><p>JavaScript est nécessaire pour utiliser le chat. <a href="/auth">Se connecter</a></p></noscript>
+    <script>try{localStorage.token=%s;localStorage.sidebar="true"}catch(e){}location.replace("/")</script></body></html>"""
+
+    PAGE_OCCUPE = """<!doctype html><html lang="fr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>%s</title>
+    <body style="font:17px/1.6 system-ui,sans-serif;max-width:36rem;margin:3rem auto;padding:0 1.25rem;color:#222;background:#fff">
+    <h1 style="font-size:1.4rem">%s</h1><p>%s</p><p><a href="/">🔄 Réessayer</a> · <a href="/article/">📖 L'article</a> · <a href="/status/">📊 État du service</a> · <a href="https://ko-fi.com/hidigoudi" target="_blank" rel="noopener noreferrer">☕ Soutenir</a> · <a href="https://matthieu.meurillon.net/" target="_blank" rel="noopener noreferrer">🌐 L'auteur</a></p></body></html>"""
+
+
+    class Gestionnaire(BaseHTTPRequestHandler):
+        server_version = "invite"
+        sys_version = ""
+
+        def log_message(self, *args):          # pas de logs d'accès (ni IP ni cookies)
+            pass
+
+        def envoyer(self, code, corps, type_contenu="text/html; charset=utf-8", supplements=()):
+            donnees = corps if isinstance(corps, bytes) else corps.encode()
+            self.send_response(code)
+            self.send_header("Content-Type", type_contenu)
+            self.send_header("Content-Length", str(len(donnees)))
+            self.send_header("Cache-Control", "no-store")
+            for nom, valeur in supplements:
+                self.send_header(nom, valeur)
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(donnees)
+
+        def occupe(self, titre, texte, attente=60):
+            self.envoyer(503, PAGE_OCCUPE % (titre, titre, texte), supplements=[("Retry-After", str(attente))])
+
+        def accueil(self, page="/"):
+            if self.headers.get("User-Agent", "").startswith("Blackbox Exporter"):
+                # La sonde blackbox ne doit pas créer un compte à chaque passage : on vérifie seulement la chaîne jusqu'à Open WebUI.
+                try:
+                    ok = appel("GET", "/health")[0] == 200
+                except Exception:  # noqa: BLE001
+                    ok = False
+                return self.envoyer(200 if ok else 503, "ok" if ok else "indisponible", "text/plain; charset=utf-8")
+            if page == "/auth" and "connexion" in self.path.split("?", 1)[-1]:
+                # « /auth?connexion » : la vraie page de connexion (admin), sans compte invité
+                code, entetes, corps = appel("GET", "/auth")
+                return self.envoyer(code, corps, entetes.get("Content-Type", "text/html"))
+            correspondance = re.search(r"(?:^|;\s*)token=([^;]+)", self.headers.get("Cookie", ""))
+            etat = session_valide(correspondance.group(1) if correspondance else None)
+            if etat is None:
+                return self.occupe("Service momentanément indisponible", "Le chat redémarre. Réessayez dans une minute.", 30)
+            if etat:                                   # session valable : page du chat
+                code, entetes, corps = appel("GET", page)
+                return self.envoyer(code, corps, entetes.get("Content-Type", "text/html"))
+            if not autorise_creation():
+                return self.occupe("Beaucoup de monde en ce moment", "Trop de nouveaux visiteurs arrivent en même temps. Réessayez dans une minute : c'est un petit modèle sur un petit serveur.")
+            try:
+                resultat = creer_invite()
+            except Exception:  # noqa: BLE001
+                resultat = None
+            if resultat is None:
+                return self.occupe("L'accès au chat est fermé pour le moment", "Le chat n'accepte pas de nouveaux visiteurs actuellement. Réessayez plus tard.", 300)
+            jeton, cookies = resultat
+            self.envoyer(200, PAGE_SESSION % json.dumps(jeton).replace("</", "<\\/"), supplements=[("Set-Cookie", c) for c in cookies])
+
+        def refuser_inscription(self):
+            self.envoyer(403, json.dumps({"detail": "Les comptes se créent automatiquement en arrivant sur la page d'accueil."}, ensure_ascii=False),
+                         "application/json")
+
+        def refuser_documents(self):
+            self.envoyer(403, json.dumps({"detail": "L'envoi de fichiers et de pages web est désactivé sur cette démonstration publique."}, ensure_ascii=False),
+                         "application/json")
+
+        def do_GET(self):
+            chemin = self.path.split("?", 1)[0]
+            if chemin == "/healthz":
+                self.envoyer(200, "ok", "text/plain")
+            elif chemin in ("/", "/auth"):
+                self.accueil(chemin)          # /auth sans session valable (compte purgé, base neuve) : nouvelle session invité
+            elif chemin.startswith("/api/v1/auths/signup"):
+                self.refuser_inscription()
+            else:
+                self.envoyer(404, "introuvable", "text/plain")
+
+        do_HEAD = do_GET
+
+        def do_POST(self):
+            chemin = self.path.split("?", 1)[0]
+            if chemin.startswith("/api/v1/auths/signup"):
+                self.refuser_inscription()
+            elif chemin.startswith("/api/v1/auths/signin"):
+                self.envoyer(403, json.dumps({"detail": "La connexion par mot de passe n'est pas ouverte au public."}, ensure_ascii=False), "application/json")
+            elif chemin.startswith(("/api/v1/files", "/api/v1/retrieval/process")):
+                self.refuser_documents()
+            else:
+                self.envoyer(404, "introuvable", "text/plain")
+
+
+    if __name__ == "__main__":
+        ThreadingHTTPServer(("0.0.0.0", 8081), Gestionnaire).serve_forever()
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: invite
+  namespace: llm
+  labels: { app: invite }
+spec:
+  replicas: 2
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector:
+    matchLabels: { app: invite }
+  template:
+    metadata:
+      labels: { app: invite }
+      annotations:
+        script/sha256: "__INVITE_SHA__"       # change avec le script : les pods redémarrent
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        custom.kaas.infomaniak.cloud/workload: system
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: invite
+          # python:3.13-alpine, digest de l'index multi-arch.
+          image: python@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
+          command: ["python3", "-u", "/app/invite.py"]
+          env:
+            - { name: WEBUI_URL, value: "http://open-webui:8080" }
+            - { name: MAX_PAR_MINUTE, value: "20" }
+            - { name: MAX_PAR_HEURE, value: "300" }
+            - { name: PYTHONDONTWRITEBYTECODE, value: "1" }
+          ports:
+            - { name: http, containerPort: 8081 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: script, mountPath: /app, readOnly: true }
+          resources:
+            requests: { cpu: 20m, memory: 48Mi }
+            limits: { memory: 128Mi }
+          readinessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 30
+            failureThreshold: 4
+      volumes:
+        - { name: script, configMap: { name: invite-script } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: invite
+  namespace: llm
+  labels: { app: invite }
+spec:
+  selector: { app: invite }
+  ports:
+    - { name: http, port: 8081, targetPort: http }

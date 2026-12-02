@@ -1,0 +1,116 @@
+# K4 : PostgreSQL, l'état de la plateforme sorti des pods applicatifs.
+# Bases « litellm » (clés, quotas, consommation) et « openwebui » (comptes, conversations, vecteurs pgvector).
+# C'est ce qui rend Open WebUI remplaçable sans coupure : avant, chaque redéploiement effaçait comptes et conversations.
+# Limite connue : les données sont en emptyDir. Elles survivent aux redéploiements des applis, pas à la recréation de ce pod
+# (changement de ce fichier, panne du nœud). Un volume Cinder (~0,003 €/h) réglerait ça, pas encore validé.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: postgres-init
+  namespace: llm
+data:
+  # Lancé une seule fois, sur une base neuve (/docker-entrypoint-initdb.d).
+  # Un compte ordinaire par application, propriétaire de sa seule base ; le super-utilisateur ne sert à aucune appli.
+  # Avant la relecture du 02/12, LiteLLM se connectait en super-utilisateur et aurait pu lire les conversations d'Open WebUI.
+  01-roles.sh: |
+    #!/bin/sh
+    set -eu
+    # les mots de passe passent par stdin (heredoc), pas par la ligne de commande
+    psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$POSTGRES_DB" <<EOSQL
+    CREATE ROLE litellm LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '${LITELLM_DB_PASSWORD}';
+    CREATE DATABASE litellm OWNER litellm;
+    CREATE ROLE openwebui LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE PASSWORD '${OPENWEBUI_DB_PASSWORD}';
+    CREATE DATABASE openwebui OWNER openwebui;
+    -- par défaut PUBLIC peut se connecter à toute base : seul le propriétaire garde ce droit
+    REVOKE CONNECT, TEMPORARY ON DATABASE litellm FROM PUBLIC;
+    REVOKE CONNECT, TEMPORARY ON DATABASE openwebui FROM PUBLIC;
+    REVOKE CONNECT, TEMPORARY ON DATABASE postgres FROM PUBLIC;
+    EOSQL
+    # pgvector pour le RAG ; créer l'extension demande le super-utilisateur, donc c'est fait ici
+    psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname openwebui -c "CREATE EXTENSION IF NOT EXISTS vector;"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: postgres
+  namespace: llm
+  labels: { app: postgres }
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate                       # jamais deux instances sur les mêmes données
+  selector:
+    matchLabels: { app: postgres }
+  template:
+    metadata:
+      labels: { app: postgres }
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        custom.kaas.infomaniak.cloud/workload: system
+      securityContext:                   # uid 999 = utilisateur postgres de l'image Debian
+        runAsNonRoot: true
+        runAsUser: 999
+        runAsGroup: 999
+        fsGroup: 999
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: postgres
+          # pgvector/pgvector:pg17 (PostgreSQL 17.12 + pgvector, image du 12/11/2026), digest de l'index multi-arch.
+          image: pgvector/pgvector@sha256:b513c48566e4777cd3370451400000c78eda6a08131d68f4c31d4a76f27bd8fd
+          env:
+            # super-utilisateur : init et administration seulement
+            - { name: POSTGRES_USER, value: postgres }
+            - { name: POSTGRES_DB, value: postgres }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: etat, key: postgres-admin-password } }
+            - name: LITELLM_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: litellm, key: postgres-password } }
+            - name: OPENWEBUI_DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: etat, key: openwebui-db-password } }
+            # Sous-dossier : initdb veut un dossier qui appartient à l'utilisateur, ce que la racine du volume n'est pas.
+            - { name: PGDATA, value: /var/lib/postgresql/data/pgdata }
+          ports:
+            - { name: pg, containerPort: 5432 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: donnees, mountPath: /var/lib/postgresql/data }
+            - { name: socket, mountPath: /var/run/postgresql }
+            - { name: tmp, mountPath: /tmp }
+            - { name: init, mountPath: /docker-entrypoint-initdb.d, readOnly: true }
+          resources:
+            requests: { cpu: 100m, memory: 384Mi }
+            limits: { memory: 768Mi }
+          startupProbe:
+            exec: { command: ["pg_isready", "-U", "postgres", "-d", "postgres"] }
+            periodSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            exec: { command: ["pg_isready", "-U", "postgres", "-d", "postgres"] }
+            periodSeconds: 10
+            timeoutSeconds: 5
+          livenessProbe:
+            exec: { command: ["pg_isready", "-U", "postgres", "-d", "postgres"] }
+            periodSeconds: 20
+            timeoutSeconds: 5
+            failureThreshold: 6
+      volumes:
+        - { name: donnees, emptyDir: { sizeLimit: 2Gi } }
+        - { name: socket, emptyDir: { sizeLimit: 16Mi } }
+        - { name: tmp, emptyDir: { sizeLimit: 64Mi } }
+        - name: init
+          configMap: { name: postgres-init, defaultMode: 0555 }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: postgres
+  namespace: llm
+  labels: { app: postgres }
+spec:
+  selector: { app: postgres }
+  ports:
+    - { name: pg, port: 5432, targetPort: pg }

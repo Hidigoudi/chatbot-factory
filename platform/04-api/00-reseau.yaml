@@ -1,0 +1,251 @@
+# K4 : réseau de l'espace « llm ». Refus par défaut, puis une règle par flux légitime.
+# Un pod compromis ne doit joindre ni la base ni les modèles en direct, ni sortir sur Internet.
+
+# Refus par défaut, entrées et sorties.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: refus-par-defaut
+  namespace: llm
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# DNS. Chez Infomaniak, CoreDNS porte l'étiquette k8s-app: coredns, pas kube-dns.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: autoriser-dns
+  namespace: llm
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: kube-system }
+          podSelector:
+            matchLabels: { k8s-app: coredns }
+      ports:
+        - { protocol: UDP, port: 53 }
+        - { protocol: TCP, port: 53 }
+---
+# Modèle de chat : appelé par LiteLLM seulement. La sortie HTTPS sert à l'init container qui télécharge le modèle ;
+# en production on servirait le fichier depuis un stockage interne et on fermerait cette sortie.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: llama-entrees-sorties
+  namespace: llm
+spec:
+  podSelector:
+    matchLabels: { app: llama }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app: litellm }
+      ports:
+        - { protocol: TCP, port: 8080 }
+    # K5 : Prometheus lit /metrics.
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: monitoring }
+          podSelector:
+            matchLabels: { app: prometheus }
+      ports:
+        - { protocol: TCP, port: 8080 }
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
+      ports:
+        - { protocol: TCP, port: 443 }
+---
+# Embeddings : mêmes règles que le modèle de chat.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: embeddings-entrees-sorties
+  namespace: llm
+spec:
+  podSelector:
+    matchLabels: { app: embeddings }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app: litellm }
+      ports:
+        - { protocol: TCP, port: 8080 }
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: monitoring }
+          podSelector:
+            matchLabels: { app: prometheus }
+      ports:
+        - { protocol: TCP, port: 8080 }
+  egress:
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10]
+      ports:
+        - { protocol: TCP, port: 443 }
+---
+# PostgreSQL : LiteLLM et Open WebUI seulement (chacun sa base et son compte), aucune sortie.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres-entrees
+  namespace: llm
+spec:
+  podSelector:
+    matchLabels: { app: postgres }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app: litellm }
+        - podSelector:
+            matchLabels: { app: open-webui }
+      ports:
+        - { protocol: TCP, port: 5432 }
+---
+# LiteLLM : appelé par Envoy et Open WebUI ; appelle la base et les deux serveurs de modèles.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: litellm-entrees-sorties
+  namespace: llm
+spec:
+  podSelector:
+    matchLabels: { app: litellm }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: envoy-gateway-system }
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: envoy
+              gateway.envoyproxy.io/owning-gateway-name: public
+        - podSelector:
+            matchLabels: { app: open-webui }
+      ports:
+        - { protocol: TCP, port: 4000 }
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: monitoring }
+          podSelector:
+            matchLabels: { app: prometheus }
+      ports:
+        - { protocol: TCP, port: 4000 }
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: { app: postgres }
+      ports:
+        - { protocol: TCP, port: 5432 }
+    - to:
+        - podSelector:
+            matchLabels: { app: llama }
+        - podSelector:
+            matchLabels: { app: embeddings }
+      ports:
+        - { protocol: TCP, port: 8080 }
+---
+# Open WebUI : appelé par Envoy, le service invité et la sonde blackbox (/health).
+# Sorties : LiteLLM, sa base et Redis. Jamais les modèles en direct.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: open-webui-entrees-sorties
+  namespace: llm
+spec:
+  podSelector:
+    matchLabels: { app: open-webui }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: envoy-gateway-system }
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: envoy
+              gateway.envoyproxy.io/owning-gateway-name: public
+      ports:
+        - { protocol: TCP, port: 8080 }
+    - from:
+        - podSelector:
+            matchLabels: { app: invite }
+      ports:
+        - { protocol: TCP, port: 8080 }
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: monitoring }
+          podSelector:
+            matchLabels: { app: blackbox }
+      ports:
+        - { protocol: TCP, port: 8080 }
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: { app: litellm }
+      ports:
+        - { protocol: TCP, port: 4000 }
+    - to:
+        - podSelector:
+            matchLabels: { app: postgres }
+      ports:
+        - { protocol: TCP, port: 5432 }
+    - to:
+        - podSelector:
+            matchLabels: { app: redis }
+      ports:
+        - { protocol: TCP, port: 6379 }
+---
+# Service invité : appelé par Envoy (8081), n'appelle qu'Open WebUI.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: invite-entrees-sorties
+  namespace: llm
+spec:
+  podSelector:
+    matchLabels: { app: invite }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: { kubernetes.io/metadata.name: envoy-gateway-system }
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: envoy
+              gateway.envoyproxy.io/owning-gateway-name: public
+      ports:
+        - { protocol: TCP, port: 8081 }
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: { app: open-webui }
+      ports:
+        - { protocol: TCP, port: 8080 }
+---
+# Redis : Open WebUI seulement, aucune sortie.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redis-entrees
+  namespace: llm
+spec:
+  podSelector:
+    matchLabels: { app: redis }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app: open-webui }
+      ports:
+        - { protocol: TCP, port: 6379 }

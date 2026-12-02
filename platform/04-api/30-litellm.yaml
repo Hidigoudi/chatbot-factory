@@ -1,0 +1,204 @@
+# K4 : LiteLLM, la passerelle d'API compatible OpenAI devant tous les modèles.
+# Ce que llama.cpp n'a pas : clés virtuelles révocables, quotas par clé, suivi de consommation (dans PostgreSQL),
+# alias stables (on change de modèle sans toucher aux clients) et routage (K7).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: litellm-config
+  namespace: llm
+data:
+  config.yaml: |
+    model_list:
+      # L'effort (réflexion) est fixé ici, par modèle ; additional_drop_params écarte ce que le client envoie à ce sujet.
+      # Constaté le 02/12 : sans ça, un client pouvait forcer la réflexion et consommer 30 fois plus de CPU.
+      # Chat standard, sans réflexion.
+      - model_name: qwen3-4b
+        litellm_params:
+          model: openai/qwen3-4b
+          api_base: http://llama-4b:8080/v1
+          api_key: "sans-cle"
+          extra_body: { chat_template_kwargs: { enable_thinking: false } }
+          additional_drop_params: [chat_template_kwargs, thinking_budget_tokens, reasoning_effort]
+      # Modèle rapide (0,64 Go, pool « system ») : moins bon, environ 3 fois plus rapide.
+      - model_name: qwen3-0.6b
+        litellm_params:
+          model: openai/qwen3-0.6b
+          api_base: http://llama-0-6b:8080/v1
+          api_key: "sans-cle"
+          extra_body: { chat_template_kwargs: { enable_thinking: false } }
+          additional_drop_params: [chat_template_kwargs, thinking_budget_tokens, reasoning_effort]
+      # Le 4B avec réflexion, budget 512 jetons (~35 s de CPU). Un modèle ouvert n'a pas de réglage d'effort :
+      # c'est ce budget qui en tient lieu (mesuré : x39 en jetons, x29 en durée).
+      - model_name: qwen3-4b-reflexion
+        litellm_params:
+          model: openai/qwen3-4b
+          api_base: http://llama-4b:8080/v1
+          api_key: "sans-cle"
+          extra_body: { chat_template_kwargs: { enable_thinking: true }, thinking_budget_tokens: 512 }
+          additional_drop_params: [reasoning_effort]
+      # Palier intermédiaire (192 jetons), réservé au routeur : aucune clé n'y a accès.
+      - model_name: qwen3-4b-effort-192
+        litellm_params:
+          model: openai/qwen3-4b
+          api_base: http://llama-4b:8080/v1
+          api_key: "sans-cle"
+          extra_body: { chat_template_kwargs: { enable_thinking: true }, thinking_budget_tokens: 192 }
+          additional_drop_params: [reasoning_effort]
+      # Routeur « auto » : choisit modèle et effort par règles locales (longueur, mots-clés), sans appel de modèle, moins d'1 ms.
+      # Les listes de mots par défaut sont en anglais ; sans le français, presque toutes nos questions tombaient en « simple ».
+      - model_name: auto
+        litellm_params:
+          model: auto_router/complexity_router
+          complexity_router_config:
+            return_raw_model_name: true        # la réponse indique le modèle qui a vraiment répondu
+            max_tokens_from_tier_model: clamp  # la plus petite des deux limites, visiteur ou modèle
+            default_model: qwen3-4b
+            token_thresholds: { simple: 6, complex: 400 }   # « court » = moins de 6 jetons (le défaut, 15, rangeait presque tout en « simple »)
+            # Seuils calés sur des scores mesurés (12 questions) : salutations -0,15, questions neutres 0,0,
+            # techniques 0,10 à 0,125, code 0,30. Les défauts (0,15 / 0,35) rangeaient presque tout en « simple ».
+            tier_boundaries: { simple_medium: -0.02, medium_complex: 0.2, complex_reasoning: 0.6}
+            tiers:
+              SIMPLE: qwen3-0.6b               # salutation, traduction
+              MEDIUM: qwen3-4b                 # question courante, sans réflexion
+              COMPLEX: qwen3-4b-effort-192     # technique ou en plusieurs parties
+              REASONING: qwen3-4b-reflexion    # raisonnement explicite demandé
+            # Le 0,6B ne reçoit que ce qu'il fait sans risque : il a répondu « La capitale de la France est Nancy ».
+            # Faits et définitions vont donc au 4B (score neutre). Les salutations seules font moins de 6 jetons et restent
+            # « simples », mais « bonjour » n'est pas un mot-clé : « Bonjour, résume-moi PostgreSQL » partait au petit modèle.
+            simple_keywords: [traduis, translate]
+            code_keywords: [code, fonction, function, classe, class, algorithme, algorithm, python, javascript, sql, bash, script, regex, api, docker, kubernetes, yaml, json, compile, bug, debug, exception, boucle, variable, "base de données", database, async]
+            reasoning_keywords: ["étape par étape", "step by step", raisonne, réfléchis, analyse, analyze, démontre, prouve, justifie, compare, "avantages et inconvénients", "explique en détail", "think through", calcule, résous, stratégie, optimise, "pas à pas"]
+            custom_technical_keywords: [conteneur, réseau, protocole, cryptographie, architecture, microservice, latence, débit, quantification, transformeur, gradient, probabilité, statistique, dérivée, intégrale, équation, théorème, complexité, concurrence, processeur, consensus, distribué, scalabilité, photosynthèse, mécanisme, fonctionne]
+      # Embeddings (RAG).
+      - model_name: qwen3-embedding
+        litellm_params:
+          model: openai/qwen3-embedding
+          api_base: http://embeddings:8080/v1
+          api_key: "sans-cle"
+
+    # Replis : si le 4B est en panne ou redémarre, le 0,6B répond (moins bien, mais une réponse).
+    # Pas de repli « contexte trop long » : les deux modèles ont le même contexte, 4 096 jetons.
+    router_settings:
+      fallbacks:
+        - { auto: [qwen3-4b, qwen3-0.6b] }
+        - { qwen3-4b: [qwen3-0.6b] }
+        - { qwen3-4b-reflexion: [qwen3-0.6b] }
+        - { qwen3-4b-effort-192: [qwen3-0.6b] }
+        - { qwen3-0.6b: [qwen3-4b] }
+      allowed_fails: 1          # un échec suffit à écarter le modèle
+      cooldown_time: 20         # pendant 20 s
+
+    general_settings:
+      master_key: os.environ/LITELLM_MASTER_KEY      # depuis un Secret
+      database_url: os.environ/DATABASE_URL
+
+    litellm_settings:
+      drop_params: true          # paramètre inconnu du modèle : ignoré plutôt qu'une erreur
+      request_timeout: 300       # un modèle CPU est lent
+      num_retries: 0             # sur CPU, un nouvel essai doublerait la charge d'un serveur déjà saturé
+      callbacks: ["prometheus"]  # /metrics pour la supervision (K5)
+      require_auth_for_metrics_endpoint: false   # seul Prometheus joint ce port (NetworkPolicy) et aucune route publique n'y mène
+      # Par défaut, les métriques portent l'IP du client, son e-mail, son navigateur, l'empreinte de sa clé.
+      # La supervision est publique : on ne garde que ces métriques et ces étiquettes, et Prometheus refiltre derrière.
+      prometheus_metrics_config:
+        - group: requetes
+          metrics: [litellm_proxy_total_requests_metric]
+          include_labels: [requested_model, status_code, route]
+        - group: echecs
+          metrics: [litellm_proxy_failed_requests_metric]
+          include_labels: [requested_model, exception_status, exception_class, route]
+        - group: latence
+          metrics: [litellm_request_total_latency_metric, litellm_llm_api_time_to_first_token_metric]
+          include_labels: [model]
+        - group: jetons
+          metrics: [litellm_input_tokens_metric, litellm_output_tokens_metric]
+          include_labels: [model]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: litellm
+  namespace: llm
+  labels: { app: litellm }
+spec:
+  replicas: 1                      # à plusieurs, chaque instance compterait ses quotas de son côté (sauf à les partager dans Redis)
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: { maxSurge: 1, maxUnavailable: 0 }
+  selector:
+    matchLabels: { app: litellm }
+  template:
+    metadata:
+      labels: { app: litellm }
+      annotations:
+        # Renseigné par scripts/k4.sh : le pod redémarre quand la config change.
+        configuration/sha256: "__CONFIG_SHA__"
+    spec:
+      automountServiceAccountToken: false
+      nodeSelector:
+        custom.kaas.infomaniak.cloud/workload: system
+      terminationGracePeriodSeconds: 30
+      securityContext:               # l'image tourne déjà en 65532 ; on le déclare pour que Pod Security le vérifie
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: litellm
+          # LiteLLM v1.112.0 (image du 01/12/2026).
+          image: ghcr.io/berriai/litellm@sha256:7e26f198655a9c3f5e920a3de3f99cb6a12d8e9ace2fa6259a95909f1f208dcd
+          # docker-entrypoint.sh lance le proxy complet quand le premier argument commence par « - ».
+          args: ["--config", "/etc/litellm/config.yaml", "--port", "4000", "--host", "0.0.0.0"]
+          env:
+            - name: LITELLM_MASTER_KEY
+              valueFrom: { secretKeyRef: { name: litellm, key: master-key } }
+            - name: LITELLM_SALT_KEY          # chiffre ce qui est stocké en base : ne jamais la changer ensuite
+              valueFrom: { secretKeyRef: { name: litellm, key: salt-key } }
+            - name: POSTGRES_PASSWORD
+              valueFrom: { secretKeyRef: { name: litellm, key: postgres-password } }
+            - name: DATABASE_URL              # $(...) n'est remplacé que si la variable est déclarée avant
+              value: postgresql://litellm:$(POSTGRES_PASSWORD)@postgres:5432/litellm
+          ports:
+            - { name: http, containerPort: 4000 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          volumeMounts:
+            - { name: config, mountPath: /etc/litellm, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+          resources:
+            requests: { cpu: 250m, memory: 768Mi }
+            limits: { memory: 2Gi }
+          # Long au premier démarrage : LiteLLM migre le schéma de la base.
+          startupProbe:
+            httpGet: { path: /health/liveliness, port: http }
+            periodSeconds: 5
+            failureThreshold: 72
+          # Vérifie aussi la base.
+          readinessProbe:
+            httpGet: { path: /health/readiness, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: { path: /health/liveliness, port: http }
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 6
+      volumes:
+        - name: config
+          configMap: { name: litellm-config }
+        - { name: tmp, emptyDir: { sizeLimit: 256Mi } }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: litellm
+  namespace: llm
+  labels: { app: litellm }
+spec:
+  selector: { app: litellm }
+  ports:
+    - { name: http, port: 4000, targetPort: http }

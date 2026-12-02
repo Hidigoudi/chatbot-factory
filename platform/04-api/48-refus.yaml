@@ -1,0 +1,14 @@
+# K4 : refus 403 renvoyé directement par Envoy, sans atteindre l'application.
+# Sert aux routes qui ferment au public des points d'accès d'Open WebUI (relevés à la revue de sécurité).
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: HTTPRouteFilter
+metadata:
+  name: refus-public
+  namespace: llm
+spec:
+  directResponse:
+    contentType: application/json
+    statusCode: 403
+    body:
+      type: Inline
+      inline: '{"detail": "Non disponible sur cette démonstration publique."}'

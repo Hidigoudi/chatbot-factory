@@ -1,0 +1,80 @@
+# K4 : espace jetable pour prouver les NetworkPolicy (créé puis supprimé par bash scripts/k4.sh reseau).
+# « intrus » n'a aucune règle réseau et peut tout joindre. « temoin » sert de contrôle : si l'intrus l'atteint mais pas
+# les services de « llm », c'est la politique qui bloque, pas une panne réseau.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: np-test
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/warn: restricted
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: intrus
+  namespace: np-test
+  labels: { app: intrus }
+spec:
+  automountServiceAccountToken: false
+  nodeSelector:
+    custom.kaas.infomaniak.cloud/workload: system
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 100
+    runAsGroup: 101
+    seccompProfile: { type: RuntimeDefault }
+  containers:
+    - name: curl
+      image: curlimages/curl@sha256:935d9100e9ba842cdb060de42472c7ca90cfe9a7c96e4dacb55e79e560b3ff40   # curl 8.17.0
+      command: ["sleep", "1800"]
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: { drop: ["ALL"] }
+      resources:
+        requests: { cpu: 10m, memory: 16Mi }
+        limits: { memory: 64Mi }
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: temoin
+  namespace: np-test
+  labels: { app: temoin }
+spec:
+  automountServiceAccountToken: false
+  nodeSelector:
+    custom.kaas.infomaniak.cloud/workload: system
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 101
+    seccompProfile: { type: RuntimeDefault }
+  containers:
+    - name: nginx
+      image: nginxinc/nginx-unprivileged:1.29-alpine
+      ports:
+        - { name: http, containerPort: 8080 }
+      securityContext:
+        allowPrivilegeEscalation: false
+        readOnlyRootFilesystem: true
+        capabilities: { drop: ["ALL"] }
+      volumeMounts:
+        - { name: tmp, mountPath: /tmp }
+        - { name: cache, mountPath: /var/cache/nginx }
+      resources:
+        requests: { cpu: 10m, memory: 32Mi }
+        limits: { memory: 128Mi }
+  volumes:
+    - { name: tmp, emptyDir: {} }
+    - { name: cache, emptyDir: {} }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: temoin
+  namespace: np-test
+spec:
+  selector: { app: temoin }
+  ports:
+    - { name: http, port: 8080, targetPort: http }

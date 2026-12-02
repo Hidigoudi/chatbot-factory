@@ -1,0 +1,62 @@
+# K4 : variante par visiteur de 70-protection-globale.yaml (mêmes noms de politiques : l'une remplace l'autre).
+# Inutile tant qu'Envoy ne voit pas la vraie IP : derrière le LB Octavia, il voit l'adresse privée du LB (172.21.x.x, mesuré
+# le 02/12), et tous les visiteurs partageraient un compteur. bash scripts/k4.sh public ne l'applique donc que si l'IP vue
+# par la passerelle est celle de l'appelant.
+# Pour l'activer : PROXY protocol sur le LB (annotation loadbalancer.openstack.org/proxy-protocol sur le Service d'Envoy) et
+# côté Envoy (ClientTrafficPolicy, enableProxyProtocol en mode optionnel). Pas fait : risque de coupure brève, IP publique à vérifier.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: protection-chatbot
+  namespace: llm
+spec:
+  targetRefs:
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: chatbot }
+  rateLimit:
+    local:
+      rules:
+        # Chat : 12 messages/min par visiteur (une réponse prend déjà 20 à 60 s).
+        - clientSelectors:
+            - methods: [{ value: POST }]
+              path: { type: PathPrefix, value: /api/chat/completions }
+              sourceCIDR: { type: Distinct, value: 0.0.0.0/0 }
+          limit: { requests: 12, unit: Minute }
+        # Connexion et inscription : essais de mots de passe, comptes en masse.
+        - clientSelectors:
+            - methods: [{ value: POST }]
+              path: { type: PathPrefix, value: /api/v1/auths }
+              sourceCIDR: { type: Distinct, value: 0.0.0.0/0 }
+          limit: { requests: 10, unit: Minute }
+        # Navigation (beaucoup de petits fichiers) : large, mais bornée.
+        - clientSelectors:
+            - sourceCIDR: { type: Distinct, value: 0.0.0.0/0 }
+          limit: { requests: 600, unit: Minute }
+        # Plafond global, quel que soit le nombre de visiteurs.
+        - limit: { requests: 3000, unit: Minute }
+  circuitBreaker:
+    maxPendingRequests: 1024        # mêmes valeurs que 70-protection-globale.yaml (100 était trop bas pour un navigateur en HTTP/2)
+    maxParallelRequests: 2048
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: protection-api
+  namespace: llm
+spec:
+  targetRefs:
+    - { group: gateway.networking.k8s.io, kind: HTTPRoute, name: api }
+  rateLimit:
+    local:
+      rules:
+        # Les programmes ont une clé, mais on limite aussi par IP, avant même de la lire.
+        - clientSelectors:
+            - methods: [{ value: POST }]
+              sourceCIDR: { type: Distinct, value: 0.0.0.0/0 }
+          limit: { requests: 30, unit: Minute }
+        - clientSelectors:
+            - sourceCIDR: { type: Distinct, value: 0.0.0.0/0 }
+          limit: { requests: 60, unit: Minute }
+        - limit: { requests: 300, unit: Minute }
+  circuitBreaker:
+    maxPendingRequests: 10          # l'API n'attend pas : peu d'emplacements, on refuse vite
+    maxParallelRequests: 8
