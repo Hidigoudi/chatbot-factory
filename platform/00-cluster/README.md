@@ -65,13 +65,20 @@ bash scripts/k0.sh identite      # le kubeconfig est bien celui du cluster cré�
 
 ```bash
 curl -4 -s https://ifconfig.me                       # IPv4 du poste
-echo 'api_allowed_cidrs = ["VOTRE.IP.ICI/32"]' >> terraform.tfvars
+# IPv4 de SORTIE du cluster : un pod jetable dans un namespace sans NetworkPolicy, qui affiche son adresse publique
+kubectl create ns verif-ip && kubectl -n verif-ip run sortie --image=curlimages/curl --restart=Never --command -- curl -4 -s https://api.ipify.org
+kubectl -n verif-ip logs sortie; kubectl delete ns verif-ip
+echo 'api_allowed_cidrs = ["IP.DU.POSTE/32", "IP.DE.SORTIE.DU.CLUSTER/32"]' >> terraform.tfvars
+tofu plan                                            # attendu : « updated in-place » sur le cluster, rien de remplacé
 tofu apply
-kubectl get nodes                                    # les nœuds doivent rester Ready
+kubectl get nodes                                    # les nœuds doivent rester Ready (surveiller quelques minutes)
 ```
 
-Seulement une fois les nœuds prêts : si le filtre les empêchait de joindre le plan de contrôle, ils passeraient `NotReady`.
-Dans ce cas, retirer la ligne et refaire `tofu apply`. Si l'adresse du poste change (box), l'accès est perdu jusqu'à la
+Les deux adresses sont nécessaires. Ici, les composants du cluster (kubelet, Cilium, contrôleurs) joignent l'API par la même
+adresse PUBLIQUE que le poste (vérifié : le service `kubernetes` du namespace `default` pointe dessus) : sans l'adresse de
+sortie du cluster dans la liste, ils seraient coupés de leur propre plan de contrôle. Posé le 02/12 avec les deux adresses :
+nœuds restés Ready, aucune erreur des contrôleurs, accès refusé depuis une autre adresse.
+Seulement une fois les nœuds prêts. S'ils passent `NotReady`, retirer la ligne et refaire `tofu apply`. Si l'adresse du poste change (box), l'accès est perdu jusqu'à la
 mise à jour de la liste.
 
 ## Pause et zéro consommation
